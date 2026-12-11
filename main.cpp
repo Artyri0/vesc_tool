@@ -104,8 +104,12 @@ static void addFonts() {
     qApp->setFont(QFont("Roboto", 12));
 }
 
-int main(int argc, char *argv[])
+    int main(int argc, char *argv[])
 {
+    qputenv("QT_QUICK_BACKEND", "software");
+    qputenv("QSG_RENDER_LOOP", "basic");
+    qputenv("QT_ANDROID_NO_EXIT_CALL", "1");
+
     // Settings
     QCoreApplication::setOrganizationName("VESC");
     QCoreApplication::setOrganizationDomain("vesc-project.com");
