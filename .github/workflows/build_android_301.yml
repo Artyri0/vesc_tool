@@ -1,6 +1,9 @@
 name: Build VESC Tool 3.01 Android APK
 
 on:
+  push:
+    branches:
+      - release_3_01
   workflow_dispatch:
 
 jobs:
@@ -12,7 +15,18 @@ jobs:
         with:
           ref: release_3_01
 
-      - name: Setup JDK 8
+      - name: Setup JDK 17 for sdkmanager
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK and NDK r21e
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-30 build-tools;30.0.3 ndk;21.4.7075529'
+
+      - name: Switch to JDK 8 for Gradle / Qt 5.15
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -25,11 +39,6 @@ jobs:
           target: 'android'
           arch: 'android'
           setup-python: 'false'
-
-      - name: Setup Android SDK and NDK r21e
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'platforms;android-30 build-tools;30.0.3 ndk;21.4.7075529'
 
       - name: Build APK
         env:
