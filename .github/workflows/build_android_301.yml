@@ -1,6 +1,9 @@
 name: Build VESC Tool 3.01 Android APK
 
 on:
+  push:
+    branches:
+      - release_3_01
   workflow_dispatch:
 
 jobs:
@@ -26,15 +29,18 @@ jobs:
           arch: 'android'
           setup-python: 'false'
 
-      - name: Setup Android SDK and NDK r21e
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'platforms;android-30 build-tools;30.0.3 ndk;21.4.7075529'
+      - name: Install Android SDK 30 and NDK r21e via preinstalled sdkmanager
+        env:
+          SKIP_JDK_VERSION_CHECK: '1'
+        run: |
+          SDKMGR=/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager
+          yes | $SDKMGR --licenses > /dev/null
+          $SDKMGR "platforms;android-30" "build-tools;30.0.3" "ndk;21.4.7075529"
 
       - name: Build APK
         env:
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
-          ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/21.4.7075529
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+          ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/21.4.7075529
         run: |
           mkdir -p build_android && cd build_android
           qmake ../vesc_tool.pro -spec android-clang "CONFIG+=release" "ANDROID_ABIS=arm64-v8a"
