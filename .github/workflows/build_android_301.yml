@@ -15,11 +15,14 @@ jobs:
         with:
           ref: release_3_01
 
-      - name: Setup JDK 8
+      - name: Setup JDK 17 for sdkmanager and JDK 8 for Gradle
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '8'
+          java-version: '17'
+
+      - name: Install OpenJDK 8 for legacy Gradle
+        run: sudo apt-get update && sudo apt-get install -y openjdk-8-jdk
 
       - name: Install Qt 5.15.2 for Android
         uses: jurplel/install-qt-action@v3
@@ -29,19 +32,19 @@ jobs:
           arch: 'android'
           setup-python: 'false'
 
-      - name: Install Android SDK 30 and NDK r21e via preinstalled sdkmanager
-        env:
-          SKIP_JDK_VERSION_CHECK: '1'
+      - name: Install Android SDK 30 and NDK r21e
         run: |
           SDKMGR=/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager
-          yes | $SDKMGR --licenses > /dev/null
+          yes | $SDKMGR --licenses > /dev/null || true
           $SDKMGR "platforms;android-30" "build-tools;30.0.3" "ndk;21.4.7075529"
 
       - name: Build APK
         env:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/21.4.7075529
+          JAVA_HOME: /usr/lib/jvm/java-8-openjdk-amd64
         run: |
+          export PATH="$JAVA_HOME/bin:$PATH"
           mkdir -p build_android && cd build_android
           qmake ../vesc_tool.pro -spec android-clang "CONFIG+=release" "ANDROID_ABIS=arm64-v8a"
           make -j$(nproc)
