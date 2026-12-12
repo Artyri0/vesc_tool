@@ -38,7 +38,7 @@ jobs:
           yes | $SDKMGR --licenses > /dev/null || true
           $SDKMGR "platforms;android-30" "build-tools;30.0.3" "ndk;21.4.7075529"
 
-      - name: Patch Qt 5.15 templates, Universal Dark theme for opaque popups and Build APK
+      - name: Switch Qt Quick style to Fusion Dark and Build APK
         env:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/21.4.7075529
@@ -47,23 +47,42 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           cd "$GITHUB_WORKSPACE"
           python3 -c '
+          import glob, re
+          # 1. Патчим main.cpp: software backend + смена стиля Material -> Fusion если задан в C++
           p = "main.cpp"
           s = open(p, "r", encoding="utf-8").read()
+          s = s.replace("\"Material\"", "\"Fusion\"")
           if "QT_QUICK_BACKEND" not in s:
               patch = (
                   "int main(int argc, char *argv[])\n{\n"
                   "    qputenv(\"QT_QUICK_BACKEND\", \"software\");\n"
                   "    qputenv(\"QSG_RENDER_LOOP\", \"basic\");\n"
                   "    qputenv(\"QT_ANDROID_NO_EXIT_CALL\", \"1\");\n"
-                  "    qputenv(\"QT_QUICK_CONTROLS_STYLE\", \"Universal\");\n"
-                  "    qputenv(\"QT_QUICK_CONTROLS_UNIVERSAL_THEME\", \"Dark\");\n"
-                  "    qputenv(\"QT_QUICK_CONTROLS_UNIVERSAL_BACKGROUND\", \"#262626\");"
+                  "    qputenv(\"QT_QUICK_CONTROLS_STYLE\", \"Fusion\");"
               )
               s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
-              open(p, "w", encoding="utf-8").write(s)
+          open(p, "w", encoding="utf-8").write(s)
+
+          # 2. Перезаписываем все qtquickcontrols2.conf на Fusion Dark
+          fusion_conf = """[Controls]
+          Style=Fusion
+
+          [Fusion]
+          Palette\\Window=#262626
+          Palette\\WindowText=#ffffff
+          Palette\\Base=#1e1e1e
+          Palette\\AlternateBase=#2d2d2d
+          Palette\\Text=#ffffff
+          Palette\\Button=#333333
+          Palette\\ButtonText=#ffffff
+          Palette\\Highlight=#2a82da
+          Palette\\HighlightedText=#ffffff
+          """
+          confs = glob.glob("**/qtquickcontrols2.conf", recursive=True)
+          print("Found qtquickcontrols2.conf:", confs)
+          for c in confs:
+              open(c, "w", encoding="utf-8").write(fusion_conf)
           '
-          # Проверяем наличие плагина Universal в Qt 5.15.2 Android и принудительно добавляем в libs если нужно
-          find /home/runner/work -name "*universal*" || true
           sed -i 's/QMAKE_SUBSTITUTES += manifest/#QMAKE_SUBSTITUTES += manifest/' vesc_tool.pro
           QT_TPL_DIR=$(find /home/runner/work -path "*/5.15.2/android/src/android/templates" | head -n 1)
           cp "$QT_TPL_DIR/AndroidManifest.xml" android/AndroidManifest.xml
@@ -101,13 +120,6 @@ jobs:
           make -j$(nproc)
           make install INSTALL_ROOT="$PWD/android-build"
           androiddeployqt --input android-vesc_tool-deployment-settings.json --output "$PWD/android-build" --android-platform android-30 --jdk "$JAVA_HOME" --gradle
-          # Копируем плагин стиля Universal вручную в jniLibs на случай если androiddeployqt пропустил его в release
-          UNIV_SO=$(find /home/runner/work -name "libplugins_quickcontrols2_qtquickcontrols2universalstyleplugin_arm64-v8a.so" | head -n 1)
-          if [ -n "$UNIV_SO" ]; then
-            mkdir -p android-build/libs/arm64-v8a
-            cp "$UNIV_SO" android-build/libs/arm64-v8a/
-            cd android-build && ./gradlew assembleDebug
-          fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
