@@ -38,7 +38,7 @@ jobs:
           yes | $SDKMGR --licenses > /dev/null || true
           $SDKMGR "platforms;android-30" "build-tools;30.0.3" "ndk;21.4.7075529"
 
-      - name: Switch Qt Quick style to Fusion Dark and Build APK
+      - name: Force Fusion Dark style in C++ and Build APK
         env:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/21.4.7075529
@@ -47,11 +47,19 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           cd "$GITHUB_WORKSPACE"
           python3 -c '
-          import glob, re
-          # 1. Патчим main.cpp: software backend + смена стиля Material -> Fusion если задан в C++
+          import glob
+
+          # 1. Меняем "Material" на "Fusion" во ВСЕХ .cpp файлах (включая mobile/qmlui.cpp)
+          for p in glob.glob("**/*.cpp", recursive=True):
+              s = open(p, "r", encoding="utf-8", errors="ignore").read()
+              if "\"Material\"" in s:
+                  s = s.replace("\"Material\"", "\"Fusion\"")
+                  open(p, "w", encoding="utf-8").write(s)
+                  print("Patched style to Fusion in:", p)
+
+          # 2. Добавляем software backend и Fusion в main.cpp
           p = "main.cpp"
           s = open(p, "r", encoding="utf-8").read()
-          s = s.replace("\"Material\"", "\"Fusion\"")
           if "QT_QUICK_BACKEND" not in s:
               patch = (
                   "int main(int argc, char *argv[])\n{\n"
@@ -61,9 +69,9 @@ jobs:
                   "    qputenv(\"QT_QUICK_CONTROLS_STYLE\", \"Fusion\");"
               )
               s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
-          open(p, "w", encoding="utf-8").write(s)
+              open(p, "w", encoding="utf-8").write(s)
 
-          # 2. Перезаписываем все qtquickcontrols2.conf на Fusion Dark
+          # 3. Перезаписываем qtquickcontrols2.conf на Fusion Dark
           fusion_conf = """[Controls]
           Style=Fusion
 
@@ -78,10 +86,9 @@ jobs:
           Palette\\Highlight=#2a82da
           Palette\\HighlightedText=#ffffff
           """
-          confs = glob.glob("**/qtquickcontrols2.conf", recursive=True)
-          print("Found qtquickcontrols2.conf:", confs)
-          for c in confs:
+          for c in glob.glob("**/qtquickcontrols2.conf", recursive=True):
               open(c, "w", encoding="utf-8").write(fusion_conf)
+              print("Patched conf:", c)
           '
           sed -i 's/QMAKE_SUBSTITUTES += manifest/#QMAKE_SUBSTITUTES += manifest/' vesc_tool.pro
           QT_TPL_DIR=$(find /home/runner/work -path "*/5.15.2/android/src/android/templates" | head -n 1)
