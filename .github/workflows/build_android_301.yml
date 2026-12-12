@@ -38,7 +38,7 @@ jobs:
           yes | $SDKMGR --licenses > /dev/null || true
           $SDKMGR "platforms;android-30" "build-tools;30.0.3" "ndk;21.4.7075529"
 
-      - name: Patch Qt 5.15 templates and Build Mobile APK
+      - name: Patch Qt 5.15 templates, QML ComboBox popups and Build APK
         env:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/21.4.7075529
@@ -50,9 +50,31 @@ jobs:
           p = "main.cpp"
           s = open(p, "r", encoding="utf-8").read()
           if "QT_QUICK_BACKEND" not in s:
-              patch = "int main(int argc, char *argv[])\n{\n    qputenv(\"QT_QUICK_BACKEND\", \"software\");\n    qputenv(\"QSG_RENDER_LOOP\", \"basic\");\n    qputenv(\"QT_ANDROID_NO_EXIT_CALL\", \"1\");"
+              patch = (
+                  "int main(int argc, char *argv[])\n{\n"
+                  "    qputenv(\"QT_QUICK_BACKEND\", \"software\");\n"
+                  "    qputenv(\"QSG_RENDER_LOOP\", \"basic\");\n"
+                  "    qputenv(\"QT_ANDROID_NO_EXIT_CALL\", \"1\");\n"
+                  "    qputenv(\"QT_QUICK_CONTROLS_STYLE\", \"Material\");\n"
+                  "    qputenv(\"QT_QUICK_CONTROLS_MATERIAL_THEME\", \"Dark\");"
+              )
               s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
               open(p, "w", encoding="utf-8").write(s)
+          '
+          # Делаем фон всех выпадающих списков ComboBox в QML непрозрачным
+          python3 -c '
+          import glob, re
+          for path in glob.glob("mobile/**/*.qml", recursive=True):
+              txt = open(path, "r", encoding="utf-8").read()
+              if "ComboBox" in txt and "popup.background" not in txt:
+                  new_txt = re.sub(
+                      r"(\bComboBox\s*\{)",
+                      r"\1\n        popup.background: Rectangle { color: \"#2b2b2b\"; border.color: \"#555555\"; border.width: 1; radius: 4 }",
+                      txt
+                  )
+                  if new_txt != txt:
+                      open(path, "w", encoding="utf-8").write(new_txt)
+                      print("Patched ComboBox in:", path)
           '
           sed -i 's/QMAKE_SUBSTITUTES += manifest/#QMAKE_SUBSTITUTES += manifest/' vesc_tool.pro
           QT_TPL_DIR=$(find /home/runner/work -path "*/5.15.2/android/src/android/templates" | head -n 1)
