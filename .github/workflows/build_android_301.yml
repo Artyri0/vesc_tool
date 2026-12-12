@@ -15,11 +15,14 @@ jobs:
         with:
           ref: release_3_01
 
-      - name: Setup JDK 8
+      - name: Setup JDK 17 for sdkmanager and JDK 8 for Gradle
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '8'
+          java-version: '17'
+
+      - name: Install OpenJDK 8 for legacy Gradle
+        run: sudo apt-get update && sudo apt-get install -y openjdk-8-jdk
 
       - name: Install Qt 5.15.2 for Android
         uses: jurplel/install-qt-action@v3
@@ -29,27 +32,53 @@ jobs:
           arch: 'android'
           setup-python: 'false'
 
-      - name: Install Android SDK 30 and NDK r21e via preinstalled sdkmanager
-        env:
-          SKIP_JDK_VERSION_CHECK: '1'
+      - name: Install Android SDK 30 and NDK r21e
         run: |
           SDKMGR=/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager
-          yes | $SDKMGR --licenses > /dev/null
+          yes | $SDKMGR --licenses > /dev/null || true
           $SDKMGR "platforms;android-30" "build-tools;30.0.3" "ndk;21.4.7075529"
 
-      - name: Build APK
+      - name: Patch Qt 5.15 rendering and Build Mobile APK
         env:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/21.4.7075529
+          JAVA_HOME: /usr/lib/jvm/java-8-openjdk-amd64
         run: |
-          mkdir -p build_android && cd build_android
-          qmake ../vesc_tool.pro -spec android-clang "CONFIG+=release" "ANDROID_ABIS=arm64-v8a"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cd "$GITHUB_WORKSPACE"
+          python3 -c '
+          p = "main.cpp"
+          s = open(p, "r", encoding="utf-8").read()
+          if "QT_QUICK_BACKEND" not in s:
+              patch = "int main(int argc, char *argv[])\n{\n    qputenv(\"QT_QUICK_BACKEND\", \"software\");\n    qputenv(\"QSG_RENDER_LOOP\", \"basic\");\n    qputenv(\"QT_ANDROID_NO_EXIT_CALL\", \"1\");"
+              s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
+              open(p, "w", encoding="utf-8").write(s)
+          '
+          rm -f android/res/values/libs.xml
+          sed -i 's/android:targetSdkVersion="[0-9]*"/android:targetSdkVersion="31"/g' android/AndroidManifest.xml.in android/AndroidManifest.xml 2>/dev/null || true
+          rm -rf build_out && mkdir -p build_out && cd build_out
+          qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang "CONFIG+=release" "CONFIG+=build_mobile" "ANDROID_ABIS=arm64-v8a"
           make -j$(nproc)
-          make install INSTALL_ROOT=$PWD/android-build
-          androiddeployqt --input android-vesc_tool-deployment-settings.json --output $PWD/android-build --android-platform android-30 --jdk $JAVA_HOME --gradle
+          make install INSTALL_ROOT="$PWD/android-build"
+          # Первый запуск androiddeployqt генерирует свежий res/values/libs.xml под Qt 5.15.2
+          androiddeployqt --input android-vesc_tool-deployment-settings.json --output "$PWD/android-build" --android-platform android-30 --jdk "$JAVA_HOME" || true
+          # Добавляем старые пустые массивы bundled_in_lib / bundled_in_assets для совместимости с AndroidManifest.xml.in
+          python3 -c '
+          p = "android-build/res/values/libs.xml"
+          s = open(p, "r", encoding="utf-8").read()
+          extra = ""
+          if "bundled_in_lib" not in s:
+              extra += "    <array name=\"bundled_in_lib\"></array>\n"
+          if "bundled_in_assets" not in s:
+              extra += "    <array name=\"bundled_in_assets\"></array>\n"
+          s = s.replace("</resources>", extra + "</resources>")
+          open(p, "w", encoding="utf-8").write(s)
+          '
+          # Собираем APK через Gradle с объединённым libs.xml
+          cd android-build && ./gradlew assembleDebug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: vesc_tool_3_01_arm64_apk
-          path: build_android/android-build/build/outputs/apk/debug/*.apk
+          path: build_out/android-build/build/outputs/apk/debug/*.apk
