@@ -54,17 +54,36 @@ jobs:
               s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
               open(p, "w", encoding="utf-8").write(s)
           '
-          # Отключаем подмену манифеста старым шаблоном из vesc_tool.pro
           sed -i 's/QMAKE_SUBSTITUTES += manifest/#QMAKE_SUBSTITUTES += manifest/' vesc_tool.pro
-          # Копируем родные шаблоны Qt 5.15.2 (AndroidManifest.xml и libs.xml)
           QT_TPL_DIR=$(find /home/runner/work -path "*/5.15.2/android/src/android/templates" | head -n 1)
           cp "$QT_TPL_DIR/AndroidManifest.xml" android/AndroidManifest.xml
           cp "$QT_TPL_DIR/res/values/libs.xml" android/res/values/libs.xml
-          # Прописываем package, права BLE/Wi-Fi/GPS и targetSdkVersion="31"
-          sed -i 's/package="org.qtproject.example"/package="vedder.vesctool"/' android/AndroidManifest.xml
-          sed -i 's/android:targetSdkVersion="[0-9]*"/android:targetSdkVersion="31"/g' android/AndroidManifest.xml
-          PERMS='<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <uses-permission android:name="android.permission.BLUETOOTH"/>\n    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"/>\n    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>\n    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>'
-          sed -i "s|<application|$PERMS\n    <application|" android/AndroidManifest.xml
+          # Гарантируем наличие иконки в res/drawable
+          mkdir -p android/res/drawable
+          ICON_SRC=$(find . -maxdepth 4 -iname "*icon*.png" | head -n 1)
+          [ -n "$ICON_SRC" ] && cp "$ICON_SRC" android/res/drawable/icon.png
+          python3 -c '
+          p = "android/AndroidManifest.xml"
+          s = open(p, "r", encoding="utf-8").read()
+          s = s.replace("package=\"org.qtproject.example\"", "package=\"vedder.vesctool\"")
+          import re
+          s = re.sub(r"android:targetSdkVersion=\"[0-9]+\"", "android:targetSdkVersion=\"31\"", s)
+          s = re.sub(r"android:label=\"[^\"]*\"", "android:label=\"VESC Tool\"", s)
+          if "android:icon=" not in s:
+              s = s.replace("<application", "<application android:icon=\"@drawable/icon\"", 1)
+          else:
+              s = re.sub(r"android:icon=\"[^\"]*\"", "android:icon=\"@drawable/icon\"", s)
+          perms = """    <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+              <uses-permission android:name="android.permission.BLUETOOTH"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n"""
+          s = s.replace("<application", perms + "<application", 1)
+          open(p, "w", encoding="utf-8").write(s)
+          '
           rm -rf build_out && mkdir -p build_out && cd build_out
           qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang "CONFIG+=release" "CONFIG+=build_mobile" "ANDROID_ABIS=arm64-v8a"
           make -j$(nproc)
