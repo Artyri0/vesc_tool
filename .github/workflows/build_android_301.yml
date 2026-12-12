@@ -60,7 +60,22 @@ jobs:
           qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang "CONFIG+=release" "CONFIG+=build_mobile" "ANDROID_ABIS=arm64-v8a"
           make -j$(nproc)
           make install INSTALL_ROOT="$PWD/android-build"
-          androiddeployqt --input android-vesc_tool-deployment-settings.json --output "$PWD/android-build" --android-platform android-30 --jdk "$JAVA_HOME" --gradle
+          # Первый запуск androiddeployqt генерирует свежий res/values/libs.xml под Qt 5.15.2
+          androiddeployqt --input android-vesc_tool-deployment-settings.json --output "$PWD/android-build" --android-platform android-30 --jdk "$JAVA_HOME" || true
+          # Добавляем старые пустые массивы bundled_in_lib / bundled_in_assets для совместимости с AndroidManifest.xml.in
+          python3 -c '
+          p = "android-build/res/values/libs.xml"
+          s = open(p, "r", encoding="utf-8").read()
+          extra = ""
+          if "bundled_in_lib" not in s:
+              extra += "    <array name=\"bundled_in_lib\"></array>\n"
+          if "bundled_in_assets" not in s:
+              extra += "    <array name=\"bundled_in_assets\"></array>\n"
+          s = s.replace("</resources>", extra + "</resources>")
+          open(p, "w", encoding="utf-8").write(s)
+          '
+          # Собираем APK через Gradle с объединённым libs.xml
+          cd android-build && ./gradlew assembleDebug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
