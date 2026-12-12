@@ -38,7 +38,7 @@ jobs:
           yes | $SDKMGR --licenses > /dev/null || true
           $SDKMGR "platforms;android-30" "build-tools;30.0.3" "ndk;21.4.7075529"
 
-      - name: Patch Qt 5.15 templates, QML ComboBox popups with validation and Build APK
+      - name: Patch Qt 5.15 templates, ParamEnum popup and Build APK
         env:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/21.4.7075529
@@ -59,27 +59,20 @@ jobs:
               s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
               open(p, "w", encoding="utf-8").write(s)
           '
-          # Безопасный патч ComboBox: проверяем синтаксис через qmllint
-          QMLLINT=$(find /home/runner/work -name "qmllint" | head -n 1)
+          echo "=== ParamEnum.qml BEFORE ==="
+          cat mobile/ParamEnum.qml || true
           python3 -c '
-          import glob, re, subprocess, os
-          qmllint = os.environ.get("QMLLINT", "")
-          for path in glob.glob("mobile/**/*.qml", recursive=True):
-              orig = open(path, "r", encoding="utf-8").read()
-              if "ComboBox" in orig and "popup:" not in orig and "popup." not in orig:
-                  patched = re.sub(
-                      r"(\bComboBox\s*\{)",
-                      r"\1\n        popup.background: Rectangle { color: \"#262626\"; border.color: \"#555555\"; border.width: 1 }",
-                      orig
-                  )
-                  if patched != orig:
-                      open(path, "w", encoding="utf-8").write(patched)
-                      if qmllint and subprocess.run([qmllint, path]).returncode != 0:
-                          print("Reverting invalid QML:", path)
-                          open(path, "w", encoding="utf-8").write(orig)
-                      else:
-                          print("Safely patched:", path)
+          p = "mobile/ParamEnum.qml"
+          s = open(p, "r", encoding="utf-8").read()
+          # В ParamEnum.qml используется либо Dialog, либо Popup — делаем фон непрозрачным
+          if "Dialog {" in s and "background:" not in s:
+              s = s.replace("Dialog {", "Dialog {\n        background: Rectangle { color: \"#262626\"; border.color: \"#555555\"; border.width: 1 }", 1)
+          elif "Popup {" in s and "background:" not in s:
+              s = s.replace("Popup {", "Popup {\n        background: Rectangle { color: \"#262626\"; border.color: \"#555555\"; border.width: 1 }", 1)
+          open(p, "w", encoding="utf-8").write(s)
           '
+          echo "=== ParamEnum.qml AFTER ==="
+          cat mobile/ParamEnum.qml || true
           sed -i 's/QMAKE_SUBSTITUTES += manifest/#QMAKE_SUBSTITUTES += manifest/' vesc_tool.pro
           QT_TPL_DIR=$(find /home/runner/work -path "*/5.15.2/android/src/android/templates" | head -n 1)
           cp "$QT_TPL_DIR/AndroidManifest.xml" android/AndroidManifest.xml
