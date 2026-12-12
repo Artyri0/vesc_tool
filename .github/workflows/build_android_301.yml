@@ -38,7 +38,7 @@ jobs:
           yes | $SDKMGR --licenses > /dev/null || true
           $SDKMGR "platforms;android-30" "build-tools;30.0.3" "ndk;21.4.7075529"
 
-      - name: Patch Qt 5.15 rendering and Build Mobile APK
+      - name: Patch Qt 5.15 templates and Build Mobile APK
         env:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/21.4.7075529
@@ -54,16 +54,22 @@ jobs:
               s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
               open(p, "w", encoding="utf-8").write(s)
           '
-          QT_TEMPLATE=$(find /home/runner/work -path "*/5.15.2/android/src/android/templates/res/values/libs.xml" | head -n 1)
-          cp "$QT_TEMPLATE" android/res/values/libs.xml
-          sed -i 's|</resources>|    <array name="bundled_in_lib"></array>\n    <array name="bundled_in_assets"></array>\n</resources>|' android/res/values/libs.xml
-          sed -i 's/android:targetSdkVersion="[0-9]*"/android:targetSdkVersion="31"/g' android/AndroidManifest.xml.in android/AndroidManifest.xml 2>/dev/null || true
+          # Отключаем подмену манифеста старым шаблоном из vesc_tool.pro
+          sed -i 's/QMAKE_SUBSTITUTES += manifest/#QMAKE_SUBSTITUTES += manifest/' vesc_tool.pro
+          # Копируем родные шаблоны Qt 5.15.2 (AndroidManifest.xml и libs.xml)
+          QT_TPL_DIR=$(find /home/runner/work -path "*/5.15.2/android/src/android/templates" | head -n 1)
+          cp "$QT_TPL_DIR/AndroidManifest.xml" android/AndroidManifest.xml
+          cp "$QT_TPL_DIR/res/values/libs.xml" android/res/values/libs.xml
+          # Прописываем package, права BLE/Wi-Fi/GPS и targetSdkVersion="31"
+          sed -i 's/package="org.qtproject.example"/package="vedder.vesctool"/' android/AndroidManifest.xml
+          sed -i 's/android:targetSdkVersion="[0-9]*"/android:targetSdkVersion="31"/g' android/AndroidManifest.xml
+          PERMS='<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <uses-permission android:name="android.permission.BLUETOOTH"/>\n    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"/>\n    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>\n    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>'
+          sed -i "s|<application|$PERMS\n    <application|" android/AndroidManifest.xml
           rm -rf build_out && mkdir -p build_out && cd build_out
           qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang "CONFIG+=release" "CONFIG+=build_mobile" "ANDROID_ABIS=arm64-v8a"
           make -j$(nproc)
           make install INSTALL_ROOT="$PWD/android-build"
           androiddeployqt --input android-vesc_tool-deployment-settings.json --output "$PWD/android-build" --android-platform android-30 --jdk "$JAVA_HOME" --gradle
-          cat android-build/res/values/libs.xml
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
