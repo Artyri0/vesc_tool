@@ -54,6 +54,7 @@ jobs:
               s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
               open(p, "w", encoding="utf-8").write(s)
           '
+          rm -f android/res/values/libs.xml
           sed -i 's/android:targetSdkVersion="[0-9]*"/android:targetSdkVersion="31"/g' android/AndroidManifest.xml.in android/AndroidManifest.xml 2>/dev/null || true
           rm -rf build_out && mkdir -p build_out && cd build_out
           qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang "CONFIG+=release" "CONFIG+=build_mobile" "ANDROID_ABIS=arm64-v8a"
