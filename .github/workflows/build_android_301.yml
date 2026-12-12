@@ -46,24 +46,17 @@ jobs:
         run: |
           export PATH="$JAVA_HOME/bin:$PATH"
           cd "$GITHUB_WORKSPACE"
-          # Принудительный software-рендер QML и basic render loop для Android 14-17
           python3 -c '
           p = "main.cpp"
           s = open(p, "r", encoding="utf-8").read()
-          patch = """int main(int argc, char *argv[])
-          {
-              qputenv("QT_QUICK_BACKEND", "software");
-              qputenv("QSG_RENDER_LOOP", "basic");
-              qputenv("QT_ANDROID_NO_EXIT_CALL", "1");"""
-          assert "int main(int argc, char *argv[])" in s
-          s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
-          if "qputenv(\"QT_QUICK_BACKEND\"" not in s:
-              s = s.replace("int main(int argc, char *argv[]) {", patch, 1)
-          open(p, "w", encoding="utf-8").write(s)
+          if "QT_QUICK_BACKEND" not in s:
+              patch = "int main(int argc, char *argv[])\n{\n    qputenv(\"QT_QUICK_BACKEND\", \"software\");\n    qputenv(\"QSG_RENDER_LOOP\", \"basic\");\n    qputenv(\"QT_ANDROID_NO_EXIT_CALL\", \"1\");"
+              s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
+              open(p, "w", encoding="utf-8").write(s)
           '
           sed -i 's/android:targetSdkVersion="[0-9]*"/android:targetSdkVersion="31"/g' android/AndroidManifest.xml || true
           rm -rf build_out && mkdir -p build_out && cd build_out
-          qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang "CONFIG+=release" "ANDROID_ABIS=arm64-v8a"
+          qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang "CONFIG+=release" "DEFINES+=USE_MOBILE" "ANDROID_ABIS=arm64-v8a"
           make -j$(nproc)
           make install INSTALL_ROOT="$PWD/android-build"
           androiddeployqt --input android-vesc_tool-deployment-settings.json --output "$PWD/android-build" --android-platform android-30 --jdk "$JAVA_HOME" --gradle
