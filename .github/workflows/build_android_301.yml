@@ -54,9 +54,9 @@ jobs:
               s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
               open(p, "w", encoding="utf-8").write(s)
           '
-          sed -i 's/android:targetSdkVersion="[0-9]*"/android:targetSdkVersion="31"/g' mobile/android/AndroidManifest.xml android/AndroidManifest.xml 2>/dev/null || true
+          sed -i 's/android:targetSdkVersion="[0-9]*"/android:targetSdkVersion="31"/g' android/AndroidManifest.xml.in android/AndroidManifest.xml 2>/dev/null || true
           rm -rf build_out && mkdir -p build_out && cd build_out
-          qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang "CONFIG+=release" "CONFIG+=mobile" "DEFINES+=USE_MOBILE" "ANDROID_ABIS=arm64-v8a"
+          qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang "CONFIG+=release" "CONFIG+=build_mobile" "ANDROID_ABIS=arm64-v8a"
           make -j$(nproc)
           make install INSTALL_ROOT="$PWD/android-build"
           androiddeployqt --input android-vesc_tool-deployment-settings.json --output "$PWD/android-build" --android-platform android-30 --jdk "$JAVA_HOME" --gradle
