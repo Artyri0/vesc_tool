@@ -38,7 +38,7 @@ jobs:
           yes | $SDKMGR --licenses > /dev/null || true
           $SDKMGR "platforms;android-30" "build-tools;30.0.3" "ndk;21.4.7075529"
 
-      - name: Patch Qt 5.15 rendering and Build Mobile APK
+      - name: Patch Qt 5.15 templates, ParamEnum popup and Build APK
         env:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/21.4.7075529
@@ -50,32 +50,74 @@ jobs:
           p = "main.cpp"
           s = open(p, "r", encoding="utf-8").read()
           if "QT_QUICK_BACKEND" not in s:
-              patch = "int main(int argc, char *argv[])\n{\n    qputenv(\"QT_QUICK_BACKEND\", \"software\");\n    qputenv(\"QSG_RENDER_LOOP\", \"basic\");\n    qputenv(\"QT_ANDROID_NO_EXIT_CALL\", \"1\");"
+              patch = (
+                  "int main(int argc, char *argv[])\n{\n"
+                  "    qputenv(\"QT_QUICK_BACKEND\", \"software\");\n"
+                  "    qputenv(\"QSG_RENDER_LOOP\", \"basic\");\n"
+                  "    qputenv(\"QT_ANDROID_NO_EXIT_CALL\", \"1\");"
+              )
               s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
               open(p, "w", encoding="utf-8").write(s)
           '
-          rm -f android/res/values/libs.xml
-          sed -i 's/android:targetSdkVersion="[0-9]*"/android:targetSdkVersion="31"/g' android/AndroidManifest.xml.in android/AndroidManifest.xml 2>/dev/null || true
+          export QMLLINT=$(find /home/runner/work -name "qmllint" | head -n 1)
+          python3 -c '
+          import glob, subprocess, os
+          qmllint = os.environ.get("QMLLINT", "")
+          files = glob.glob("**/ParamEnum.qml", recursive=True)
+          print("Found ParamEnum files:", files)
+          for p in files:
+              orig = open(p, "r", encoding="utf-8").read()
+              print("=== BEFORE:", p, "===\n" + orig)
+              s = orig
+              if "Dialog {" in s and "background:" not in s:
+                  s = s.replace("Dialog {", "Dialog {\n        background: Rectangle { color: \"#262626\"; border.color: \"#555555\"; border.width: 1 }", 1)
+              elif "Popup {" in s and "background:" not in s:
+                  s = s.replace("Popup {", "Popup {\n        background: Rectangle { color: \"#262626\"; border.color: \"#555555\"; border.width: 1 }", 1)
+              if s != orig:
+                  open(p, "w", encoding="utf-8").write(s)
+                  if qmllint and subprocess.run([qmllint, p]).returncode != 0:
+                      print("Reverting invalid QML:", p)
+                      open(p, "w", encoding="utf-8").write(orig)
+                  else:
+                      print("Successfully patched:", p)
+          '
+          sed -i 's/QMAKE_SUBSTITUTES += manifest/#QMAKE_SUBSTITUTES += manifest/' vesc_tool.pro
+          QT_TPL_DIR=$(find /home/runner/work -path "*/5.15.2/android/src/android/templates" | head -n 1)
+          cp "$QT_TPL_DIR/AndroidManifest.xml" android/AndroidManifest.xml
+          cp "$QT_TPL_DIR/res/values/libs.xml" android/res/values/libs.xml
+          mkdir -p android/res/drawable
+          ICON_SRC=$(find . -maxdepth 4 -iname "*icon*.png" | head -n 1)
+          [ -n "$ICON_SRC" ] && cp "$ICON_SRC" android/res/drawable/icon.png
+          python3 -c '
+          import re
+          p = "android/AndroidManifest.xml"
+          s = open(p, "r", encoding="utf-8").read()
+          s = s.replace("package=\"org.qtproject.example\"", "package=\"vedder.vesctool\"")
+          s = re.sub(r"<uses-sdk[^>]*/>", "", s)
+          s = re.sub(r"android:label=\"[^\"]*\"", "android:label=\"VESC Tool\"", s)
+          if "android:icon=" not in s:
+              s = s.replace("<application", "<application android:icon=\"@drawable/icon\"", 1)
+          else:
+              s = re.sub(r"android:icon=\"[^\"]*\"", "android:icon=\"@drawable/icon\"", s)
+          s = re.sub(r"<activity(?![^>]*android:exported=)", "<activity android:exported=\"true\"", s)
+          header = """    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="31"/>
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+              <uses-permission android:name="android.permission.BLUETOOTH"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n"""
+          s = s.replace("<application", header + "<application", 1)
+          open(p, "w", encoding="utf-8").write(s)
+          '
+          sed -i 's/androidTargetSdkVersion=.*/androidTargetSdkVersion=31/' android/gradle.properties 2>/dev/null || true
           rm -rf build_out && mkdir -p build_out && cd build_out
           qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang "CONFIG+=release" "CONFIG+=build_mobile" "ANDROID_ABIS=arm64-v8a"
           make -j$(nproc)
           make install INSTALL_ROOT="$PWD/android-build"
-          # Первый запуск androiddeployqt генерирует свежий res/values/libs.xml под Qt 5.15.2
-          androiddeployqt --input android-vesc_tool-deployment-settings.json --output "$PWD/android-build" --android-platform android-30 --jdk "$JAVA_HOME" || true
-          # Добавляем старые пустые массивы bundled_in_lib / bundled_in_assets для совместимости с AndroidManifest.xml.in
-          python3 -c '
-          p = "android-build/res/values/libs.xml"
-          s = open(p, "r", encoding="utf-8").read()
-          extra = ""
-          if "bundled_in_lib" not in s:
-              extra += "    <array name=\"bundled_in_lib\"></array>\n"
-          if "bundled_in_assets" not in s:
-              extra += "    <array name=\"bundled_in_assets\"></array>\n"
-          s = s.replace("</resources>", extra + "</resources>")
-          open(p, "w", encoding="utf-8").write(s)
-          '
-          # Собираем APK через Gradle с объединённым libs.xml
-          cd android-build && ./gradlew assembleDebug
+          androiddeployqt --input android-vesc_tool-deployment-settings.json --output "$PWD/android-build" --android-platform android-30 --jdk "$JAVA_HOME" --gradle
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
