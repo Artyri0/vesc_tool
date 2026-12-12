@@ -54,14 +54,12 @@ jobs:
                   "int main(int argc, char *argv[])\n{\n"
                   "    qputenv(\"QT_QUICK_BACKEND\", \"software\");\n"
                   "    qputenv(\"QSG_RENDER_LOOP\", \"basic\");\n"
-                  "    qputenv(\"QT_ANDROID_NO_EXIT_CALL\", \"1\");\n"
-                  "    qputenv(\"QT_QUICK_CONTROLS_STYLE\", \"Material\");\n"
-                  "    qputenv(\"QT_QUICK_CONTROLS_MATERIAL_THEME\", \"Dark\");"
+                  "    qputenv(\"QT_ANDROID_NO_EXIT_CALL\", \"1\");"
               )
               s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
               open(p, "w", encoding="utf-8").write(s)
           '
-          # Делаем фон всех выпадающих списков ComboBox в QML непрозрачным
+          # Задаём сплошной тёмный фон для выпадающих списков без смены глобального стиля
           python3 -c '
           import glob, re
           for path in glob.glob("mobile/**/*.qml", recursive=True):
@@ -69,7 +67,7 @@ jobs:
               if "ComboBox" in txt and "popup.background" not in txt:
                   new_txt = re.sub(
                       r"(\bComboBox\s*\{)",
-                      r"\1\n        popup.background: Rectangle { color: \"#2b2b2b\"; border.color: \"#555555\"; border.width: 1; radius: 4 }",
+                      r"\1\n        popup.background: Rectangle { color: \"#262626\"; border.color: \"#555555\"; border.width: 1; radius: 4 }",
                       txt
                   )
                   if new_txt != txt:
