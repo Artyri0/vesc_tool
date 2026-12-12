@@ -59,20 +59,28 @@ jobs:
               s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
               open(p, "w", encoding="utf-8").write(s)
           '
-          echo "=== ParamEnum.qml BEFORE ==="
-          cat mobile/ParamEnum.qml || true
+          export QMLLINT=$(find /home/runner/work -name "qmllint" | head -n 1)
           python3 -c '
-          p = "mobile/ParamEnum.qml"
-          s = open(p, "r", encoding="utf-8").read()
-          # В ParamEnum.qml используется либо Dialog, либо Popup — делаем фон непрозрачным
-          if "Dialog {" in s and "background:" not in s:
-              s = s.replace("Dialog {", "Dialog {\n        background: Rectangle { color: \"#262626\"; border.color: \"#555555\"; border.width: 1 }", 1)
-          elif "Popup {" in s and "background:" not in s:
-              s = s.replace("Popup {", "Popup {\n        background: Rectangle { color: \"#262626\"; border.color: \"#555555\"; border.width: 1 }", 1)
-          open(p, "w", encoding="utf-8").write(s)
+          import glob, subprocess, os
+          qmllint = os.environ.get("QMLLINT", "")
+          files = glob.glob("**/ParamEnum.qml", recursive=True)
+          print("Found ParamEnum files:", files)
+          for p in files:
+              orig = open(p, "r", encoding="utf-8").read()
+              print("=== BEFORE:", p, "===\n" + orig)
+              s = orig
+              if "Dialog {" in s and "background:" not in s:
+                  s = s.replace("Dialog {", "Dialog {\n        background: Rectangle { color: \"#262626\"; border.color: \"#555555\"; border.width: 1 }", 1)
+              elif "Popup {" in s and "background:" not in s:
+                  s = s.replace("Popup {", "Popup {\n        background: Rectangle { color: \"#262626\"; border.color: \"#555555\"; border.width: 1 }", 1)
+              if s != orig:
+                  open(p, "w", encoding="utf-8").write(s)
+                  if qmllint and subprocess.run([qmllint, p]).returncode != 0:
+                      print("Reverting invalid QML:", p)
+                      open(p, "w", encoding="utf-8").write(orig)
+                  else:
+                      print("Successfully patched:", p)
           '
-          echo "=== ParamEnum.qml AFTER ==="
-          cat mobile/ParamEnum.qml || true
           sed -i 's/QMAKE_SUBSTITUTES += manifest/#QMAKE_SUBSTITUTES += manifest/' vesc_tool.pro
           QT_TPL_DIR=$(find /home/runner/work -path "*/5.15.2/android/src/android/templates" | head -n 1)
           cp "$QT_TPL_DIR/AndroidManifest.xml" android/AndroidManifest.xml
