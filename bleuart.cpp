@@ -323,23 +323,21 @@ void BleUart::confirmedDescriptorWrite(const QLowEnergyDescriptor &d, const QByt
 
 void BleUart::controlStateChanged(QLowEnergyController::ControllerState state)
 {
-    (void)state;
-
-//    qDebug() << state;
-
-//    if (state == QLowEnergyController::ConnectedState) {
-//        QLowEnergyConnectionParameters param;
-//        param.setIntervalRange(7.5, 7.5);
-//        param.setSupervisionTimeout(10000);
-//        param.setLatency(0);
-//        mControl->requestConnectionUpdate(param);
-//    }
+    if (state == QLowEnergyController::ConnectedState && mControl) {
+        QLowEnergyConnectionParameters param;
+        param.setIntervalRange(7.5, 7.5);
+        param.setSupervisionTimeout(10000);
+        param.setLatency(0);
+        mControl->requestConnectionUpdate(param);
+    }
 }
 
 void BleUart::connectionUpdated(const QLowEnergyConnectionParameters &newParameters)
 {
-    (void)newParameters;
-    qDebug() << "BLE connection parameters updated";
+    qDebug() << "BLE connection parameters updated: interval"
+             << newParameters.minimumInterval() << ".."
+             << newParameters.maximumInterval() << "ms, latency"
+             << newParameters.latency();
 }
 
 void BleUart::init()
