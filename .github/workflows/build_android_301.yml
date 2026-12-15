@@ -117,8 +117,14 @@ jobs:
               <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
               <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
-              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n"""
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.WAKE_LOCK"/>
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>\n"""
           s = s.replace("<application", header + "<application", 1)
+          svc = "        <service android:name=\"com.vedder.vesc.VForegroundService\" android:exported=\"false\"/>\n"
+          s = s.replace("</application>", svc + "</application>", 1)
           open(p, "w", encoding="utf-8").write(s)
           '
           sed -i 's/androidTargetSdkVersion=.*/androidTargetSdkVersion=31/' android/gradle.properties 2>/dev/null || true

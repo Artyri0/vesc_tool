@@ -30,15 +30,27 @@ import android.location.LocationManager;
 public class Utils
 {
     public static void startVForegroundService(Context ctx) {
-        Intent intent = new Intent(ctx, VForegroundService.class);
-        intent.setAction(VForegroundService.ACTION_START_FOREGROUND_SERVICE);
-        ctx.startService(intent);
+        try {
+            Intent intent = new Intent(ctx, VForegroundService.class);
+            intent.setAction(VForegroundService.ACTION_START_FOREGROUND_SERVICE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(intent);
+            } else {
+                ctx.startService(intent);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
     }
 
     public static void stopVForegroundService(Context ctx) {
-        Intent intent = new Intent(ctx, VForegroundService.class);
-        intent.setAction(VForegroundService.ACTION_STOP_FOREGROUND_SERVICE);
-        ctx.startService(intent);
+        try {
+            Intent intent = new Intent(ctx, VForegroundService.class);
+            intent.setAction(VForegroundService.ACTION_STOP_FOREGROUND_SERVICE);
+            ctx.startService(intent);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
     }
 
     public static boolean checkLocationEnabled(Context ctx) {

@@ -50,7 +50,7 @@ public class VForegroundService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if(intent != null)
+        if(intent != null && intent.getAction() != null)
         {
             String action = intent.getAction();
 
@@ -72,9 +72,11 @@ public class VForegroundService extends Service {
 
     private void startForegroundService()
     {
+        int piFlags = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) ? PendingIntent.FLAG_IMMUTABLE : 0;
+
         // Create notification default intent.
         Intent intent = new Intent();
-        PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, intent, 0);
+        PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, intent, piFlags);
 
         Notification.Builder builder;
 
@@ -99,7 +101,7 @@ public class VForegroundService extends Service {
 
         Intent stopIntent = new Intent(this, VForegroundService.class);
         stopIntent.setAction(ACTION_STOP);
-        PendingIntent pendingPrevIntent = PendingIntent.getService(this, 0, stopIntent, 0);
+        PendingIntent pendingPrevIntent = PendingIntent.getService(this, 0, stopIntent, piFlags);
         Notification.Action prevAction = new Notification.Action(android.R.drawable.ic_media_pause, "Stop", pendingPrevIntent);
         builder.addAction(prevAction);
 
