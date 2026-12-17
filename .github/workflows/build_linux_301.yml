@@ -1,0 +1,36 @@
+name: Build VESC Tool 3.01 Linux
+
+on:
+  push:
+    branches:
+      - release_3_01
+    paths:
+      - 'pages/**'
+      - '.github/workflows/build_linux_301.yml'
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout release_3_01
+        uses: actions/checkout@v4
+        with:
+          ref: release_3_01
+
+      - name: Install Qt5 Desktop Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential qt5-qmake qtbase5-dev qtdeclarative5-dev qtquickcontrols2-5-dev qtconnectivity5-dev qtpositioning5-dev libqt5gamepad5-dev libqt5serialport5-dev libqt5svg5-dev libgl1-mesa-dev
+
+      - name: Build VESC Tool 3.01 Linux
+        run: |
+          mkdir -p build_linux && cd build_linux
+          qmake ../vesc_tool.pro -spec linux-g++ CONFIG+=release
+          make -j$(nproc)
+
+      - name: Upload Linux Binary Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vesc_tool_3_01_linux
+          path: build_linux/vesc_tool_*

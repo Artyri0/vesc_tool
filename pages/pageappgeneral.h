@@ -21,6 +21,8 @@
 #define PAGEAPPGENERAL_H
 
 #include <QWidget>
+#include <QSpinBox>
+#include <QLabel>
 #include "vescinterface.h"
 #include "widgets/paramtable.h"
 
@@ -43,10 +45,20 @@ public:
 private slots:
     void on_servoSlider_valueChanged(int position);
     void on_servoCenterButton_clicked();
+    void onReadModesClicked();
+    void onSaveModesClicked();
+    void onPrintReceived(QString str);
 
 private:
     Ui::PageAppGeneral *ui;
     VescInterface *mVesc;
+    QSpinBox *mEcoKmh = nullptr;
+    QSpinBox *mEcoCurr = nullptr;
+    QSpinBox *mDriveKmh = nullptr;
+    QSpinBox *mDriveCurr = nullptr;
+    QSpinBox *mSportKmh = nullptr;
+    QSpinBox *mSportCurr = nullptr;
+    QLabel *mModesStatus = nullptr;
 
 };
 
