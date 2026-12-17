@@ -23,14 +23,38 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential qt5-qmake qtbase5-dev qtbase5-private-dev qtdeclarative5-dev qtdeclarative5-private-dev qtquickcontrols2-5-dev qtconnectivity5-dev qtpositioning5-dev libqt5gamepad5-dev libqt5serialport5-dev libqt5svg5-dev libgl1-mesa-dev
 
-      - name: Build VESC Tool 3.01 Linux
+      - name: Build VESC Tool 3.01 Linux (Portable Bundle)
         run: |
           mkdir -p build_linux && cd build_linux
           qmake ../vesc_tool.pro -spec linux-g++ CONFIG+=release
           make -j$(nproc)
+          cd ..
+          mkdir -p dist/lib dist/plugins
+          cp build_linux/vesc_tool_* dist/vesc_tool_3.01
+          chmod +x dist/vesc_tool_3.01
+          for lib in $(ldd dist/vesc_tool_3.01 | awk '/=> \// {print $3}' | grep -E 'libQt5|libicu|libdouble-conversion|libpcre2-16|libxcb-xinerama|libmd4c'); do
+            cp -nL "$lib" dist/lib/ || true
+          done
+          cp -r /usr/lib/x86_64-linux-gnu/qt5/plugins/platforms dist/plugins/ || true
+          cp -r /usr/lib/x86_64-linux-gnu/qt5/plugins/xcbglintegrations dist/plugins/ || true
+          cp -r /usr/lib/x86_64-linux-gnu/qt5/plugins/imageformats dist/plugins/ || true
+          cp -r /usr/lib/x86_64-linux-gnu/qt5/plugins/iconengines dist/plugins/ || true
+          cp -r /usr/lib/x86_64-linux-gnu/qt5/qml dist/ || true
+          for plib in $(find dist/plugins dist/qml -name "*.so" -exec ldd {} + 2>/dev/null | awk '/=> \// {print $3}' | grep -E 'libQt5|libicu' | sort -u); do
+            cp -nL "$plib" dist/lib/ || true
+          done
+          cat << 'EOF' > dist/run.sh
+          #!/usr/bin/env bash
+          DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+          export LD_LIBRARY_PATH="$DIR/lib:${LD_LIBRARY_PATH:-}"
+          export QT_PLUGIN_PATH="$DIR/plugins"
+          export QML2_IMPORT_PATH="$DIR/qml"
+          exec "$DIR/vesc_tool_3.01" "$@"
+          EOF
+          chmod +x dist/run.sh
 
-      - name: Upload Linux Binary Artifact
+      - name: Upload Linux Portable Bundle Artifact
         uses: actions/upload-artifact@v4
         with:
           name: vesc_tool_3_01_linux
-          path: build_linux/vesc_tool_*
+          path: dist/
