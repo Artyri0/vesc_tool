@@ -1368,6 +1368,12 @@ void MainWindow::reloadPages()
                 theme + "icons/mcconf.png", false, true);
     mPageNameIdList.insert("motor_comparison", ui->pageList->count() - 1);
 
+    mPageOpenMi = new PageOpenMi(this);
+    mPageOpenMi->setVesc(mVesc);
+    ui->pageWidget->addWidget(mPageOpenMi);
+    addPageItem(tr("OpenMi Scooter"), theme + "icons/EUC-96.png", "", true);
+    mPageNameIdList.insert("openmi", ui->pageList->count() - 1);
+
     mPageAppSettings = new PageAppSettings(this);
     mPageAppSettings->setVesc(mVesc);
     ui->pageWidget->addWidget(mPageAppSettings);

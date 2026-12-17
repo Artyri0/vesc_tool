@@ -72,7 +72,8 @@ HEADERS += \
     $$PWD/pageimu.h \
     $$PWD/pageswdprog.h \
     $$PWD/pageappimu.h \
-    $$PWD/pageloganalysis.h
+    $$PWD/pageloganalysis.h \
+    $$PWD/pageopenmi.h
 
 SOURCES += \
     $$PWD/pageappbalance.cpp \
@@ -110,4 +111,5 @@ SOURCES += \
     $$PWD/pageimu.cpp \
     $$PWD/pageswdprog.cpp \
     $$PWD/pageappimu.cpp \
-    $$PWD/pageloganalysis.cpp
+    $$PWD/pageloganalysis.cpp \
+    $$PWD/pageopenmi.cpp

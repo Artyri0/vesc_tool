@@ -49,6 +49,7 @@
 #include "pages/pagemotorinfo.h"
 #include "pages/pageappsettings.h"
 #include "pages/pageappgeneral.h"
+#include "pages/pageopenmi.h"
 #include "pages/pageappppm.h"
 #include "pages/pageappadc.h"
 #include "pages/pageappuart.h"
@@ -192,6 +193,7 @@ private:
     PageMotorComparison *mPageMotorComparison;
     PageAppSettings *mPageAppSettings;
     PageAppGeneral *mPageAppGeneral;
+    PageOpenMi *mPageOpenMi;
     PageAppPpm *mPageAppPpm;
     PageAppAdc *mPageAppAdc;
     PageAppUart *mPageAppUart;
