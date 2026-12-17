@@ -1004,6 +1004,10 @@ void MainWindow::on_fullBrakeButton_clicked()
 
 void MainWindow::on_actionReadMcconf_triggered()
 {
+    if (mPageOpenMi && ui->pageWidget->currentWidget() == mPageOpenMi) {
+        mPageOpenMi->readFromScooter();
+        return;
+    }
     mVesc->commands()->getMcconf();
 }
 
@@ -1014,18 +1018,20 @@ void MainWindow::on_actionReadMcconfDefault_triggered()
 
 void MainWindow::on_actionWriteMcconf_triggered()
 {
-    mVesc->commands()->setMcconf();
     if (mPageOpenMi && ui->pageWidget->currentWidget() == mPageOpenMi) {
         mPageOpenMi->saveToFlash();
+        return;
     }
+    mVesc->commands()->setMcconf();
 }
 
 void MainWindow::on_actionReadAppconf_triggered()
 {
-    mVesc->commands()->getAppConf();
-    if (mPageOpenMi) {
+    if (mPageOpenMi && ui->pageWidget->currentWidget() == mPageOpenMi) {
         mPageOpenMi->readFromScooter();
+        return;
     }
+    mVesc->commands()->getAppConf();
 }
 
 void MainWindow::on_actionReadAppconfDefault_triggered()
@@ -1035,10 +1041,11 @@ void MainWindow::on_actionReadAppconfDefault_triggered()
 
 void MainWindow::on_actionWriteAppconf_triggered()
 {
-    mVesc->commands()->setAppConf();
     if (mPageOpenMi && ui->pageWidget->currentWidget() == mPageOpenMi) {
         mPageOpenMi->saveToFlash();
+        return;
     }
+    mVesc->commands()->setAppConf();
 }
 
 void MainWindow::on_actionSaveMotorConfXml_triggered()
