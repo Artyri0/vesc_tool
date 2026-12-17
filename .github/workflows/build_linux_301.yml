@@ -21,7 +21,7 @@ jobs:
       - name: Install Qt5 Desktop Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential qt5-qmake qtbase5-dev qtbase5-private-dev qtdeclarative5-dev qtdeclarative5-private-dev qtquickcontrols2-5-dev qtconnectivity5-dev qtpositioning5-dev libqt5gamepad5-dev libqt5serialport5-dev libqt5svg5-dev libgl1-mesa-dev
+          sudo apt-get install -y build-essential qt5-qmake qtbase5-dev qtbase5-private-dev qtdeclarative5-dev qtdeclarative5-private-dev qtquickcontrols2-5-dev qtconnectivity5-dev qtpositioning5-dev libqt5gamepad5-dev libqt5serialport5-dev libqt5svg5-dev libgl1-mesa-dev qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-extras qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtgraphicaleffects
 
       - name: Build VESC Tool 3.01 Linux (Portable Bundle)
         run: |
