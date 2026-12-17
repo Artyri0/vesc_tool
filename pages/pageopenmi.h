@@ -20,10 +20,10 @@ public:
     explicit PageOpenMi(QWidget *parent = nullptr);
     VescInterface *vesc() const;
     void setVesc(VescInterface *vesc);
+    void readFromScooter();
+    void saveToFlash();
 
 private slots:
-    void onReadClicked();
-    void onSaveClicked();
     void onPrintReceived(QString str);
 
 private:
@@ -35,7 +35,6 @@ private:
     QSpinBox *mSportKmh = nullptr;
     QSpinBox *mSportCurr = nullptr;
     QSpinBox *mKickKmh = nullptr;
-    QLabel *mStatusLabel = nullptr;
 };
 
 #endif // PAGEOPENMI_H

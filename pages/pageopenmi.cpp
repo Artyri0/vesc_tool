@@ -5,13 +5,9 @@
     */
 
 #include "pageopenmi.h"
-#include "utility.h"
 #include <QVBoxLayout>
-#include <QHBoxLayout>
 #include <QGridLayout>
 #include <QGroupBox>
-#include <QPushButton>
-#include <QFrame>
 #include <QRegularExpression>
 #include <QTimer>
 
@@ -75,32 +71,7 @@ PageOpenMi::PageOpenMi(QWidget *parent) :
     kickGrid->setColumnStretch(1, 1);
     root->addWidget(kickBox);
 
-    // Actions bar
-    auto *btnFrame = new QFrame(this);
-    btnFrame->setFrameShape(QFrame::StyledPanel);
-    auto *btnRow = new QHBoxLayout(btnFrame);
-    btnRow->setContentsMargins(6, 6, 6, 6);
-    btnRow->setSpacing(8);
-
-    auto *readBtn = new QPushButton(tr("Read from Scooter"), btnFrame);
-    auto *saveBtn = new QPushButton(tr("Save to Flash"), btnFrame);
-    readBtn->setMinimumHeight(28);
-    saveBtn->setMinimumHeight(28);
-
-    const QString theme = Utility::getThemePath();
-    readBtn->setIcon(QIcon(theme + "icons/app_down.png"));
-    saveBtn->setIcon(QIcon(theme + "icons/app_up.png"));
-
-    mStatusLabel = new QLabel(tr("Connect and click Read from Scooter"), btnFrame);
-
-    btnRow->addWidget(readBtn);
-    btnRow->addWidget(saveBtn);
-    btnRow->addWidget(mStatusLabel, 1);
-    root->addWidget(btnFrame);
     root->addStretch(1);
-
-    connect(readBtn, &QPushButton::clicked, this, &PageOpenMi::onReadClicked);
-    connect(saveBtn, &QPushButton::clicked, this, &PageOpenMi::onSaveClicked);
 }
 
 VescInterface *PageOpenMi::vesc() const
@@ -117,23 +88,19 @@ void PageOpenMi::setVesc(VescInterface *vesc)
     }
 }
 
-void PageOpenMi::onReadClicked()
+void PageOpenMi::readFromScooter()
 {
     if (!mVesc || !mVesc->isPortConnected()) {
-        mStatusLabel->setText(tr("Not connected"));
         return;
     }
-    mStatusLabel->setText(tr("Reading..."));
     mVesc->commands()->sendTerminalCmd("mode");
 }
 
-void PageOpenMi::onSaveClicked()
+void PageOpenMi::saveToFlash()
 {
     if (!mVesc || !mVesc->isPortConnected()) {
-        mStatusLabel->setText(tr("Not connected"));
         return;
     }
-    mStatusLabel->setText(tr("Saving..."));
     const QString c1 = QString("mode 1 %1 %2").arg(mEcoKmh->value()).arg(mEcoCurr->value());
     const QString c2 = QString("mode 2 %1 %2").arg(mDriveKmh->value()).arg(mDriveCurr->value());
     const QString c3 = QString("mode 3 %1 %2").arg(mSportKmh->value()).arg(mSportCurr->value());
@@ -169,8 +136,8 @@ void PageOpenMi::onPrintReceived(QString str)
         if (mk.hasMatch()) {
             mKickKmh->setValue(mk.captured(1).toInt());
         }
-        mStatusLabel->setText(tr("Loaded from Scooter"));
+        if (mVesc) mVesc->emitStatusMessage(tr("OpenMi: Loaded from Scooter"), true);
     } else if (str.contains("Saved Kick:")) {
-        mStatusLabel->setText(tr("Saved to Flash!"));
+        if (mVesc) mVesc->emitStatusMessage(tr("OpenMi: Saved to Flash!"), true);
     }
 }
