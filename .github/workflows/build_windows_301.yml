@@ -39,8 +39,10 @@ jobs:
           ) else (
             set "PATH=%Qt5_Dir%\bin;%PATH%"
           )
-          mkdir build_win
-          cd build_win
+          if exist dist_win rmdir /s /q dist_win
+          if exist build_out_win rmdir /s /q build_out_win
+          mkdir build_out_win
+          cd build_out_win
           qmake ..\vesc_tool.pro "CONFIG+=release"
           mingw32-make -j%NUMBER_OF_PROCESSORS%
           mkdir ..\dist_win
