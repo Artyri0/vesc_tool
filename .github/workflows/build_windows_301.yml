@@ -1,0 +1,55 @@
+name: Build VESC Tool 3.01 Windows
+
+on:
+  push:
+    branches:
+      - release_3_01
+    paths:
+      - '**.cpp'
+      - '**.h'
+      - '**.ui'
+      - '**.qrc'
+      - '**.qml'
+      - 'vesc_tool.pro'
+      - 'res/**'
+      - '.github/workflows/build_windows_301.yml'
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout release_3_01
+        uses: actions/checkout@v4
+
+      - name: Install Qt 5.15.2 (MinGW 64-bit)
+        uses: jurplel/install-qt-action@v3
+        with:
+          version: '5.15.2'
+          target: 'desktop'
+          arch: 'win64_mingw81'
+          modules: 'qtconnectivity qtlocation qtgamepad qtquickcontrols2 qtgraphicaleffects'
+          install-deps: 'false'
+
+      - name: Build VESC Tool 3.01 Windows
+        shell: cmd
+        run: |
+          if exist "%Qt5_Dir%\..\..\..\Tools\mingw810_64\bin" (
+            set "PATH=%Qt5_Dir%\bin;%Qt5_Dir%\..\..\..\Tools\mingw810_64\bin;%PATH%"
+          ) else (
+            set "PATH=%Qt5_Dir%\bin;%PATH%"
+          )
+          mkdir build_win
+          cd build_win
+          qmake ..\vesc_tool.pro "CONFIG+=release"
+          mingw32-make -j%NUMBER_OF_PROCESSORS%
+          mkdir ..\dist_win
+          copy release\vesc_tool_3.01.exe ..\dist_win\
+          windeployqt --qmldir ..\mobile ..\dist_win\vesc_tool_3.01.exe
+
+      - name: Upload Windows Portable Bundle Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vesc_tool_3_01_windows
+          path: dist_win/

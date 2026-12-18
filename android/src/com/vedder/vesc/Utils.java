@@ -19,13 +19,17 @@
 
 package com.vedder.vesc;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.provider.Settings;
 import android.os.Build;
 import android.text.TextUtils;
 import android.provider.Settings.SettingNotFoundException;
 import android.location.LocationManager;
+import java.util.ArrayList;
+import java.util.List;
 
 public class Utils
 {
@@ -72,6 +76,35 @@ public class Utils
         } else {
             locationProviders = Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.LOCATION_PROVIDERS_ALLOWED);
             return !TextUtils.isEmpty(locationProviders);
+        }
+    }
+
+    public static void requestPermissions(Activity activity) {
+        if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
+        try {
+            List<String> needed = new ArrayList<String>();
+            if (Build.VERSION.SDK_INT >= 31) {
+                needed.add("android.permission.BLUETOOTH_SCAN");
+                needed.add("android.permission.BLUETOOTH_CONNECT");
+            }
+            needed.add("android.permission.ACCESS_FINE_LOCATION");
+            if (Build.VERSION.SDK_INT < 33) {
+                needed.add("android.permission.READ_EXTERNAL_STORAGE");
+                needed.add("android.permission.WRITE_EXTERNAL_STORAGE");
+            }
+            List<String> missing = new ArrayList<String>();
+            for (String perm : needed) {
+                if (activity.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+                    missing.add(perm);
+                }
+            }
+            if (!missing.isEmpty()) {
+                activity.requestPermissions(missing.toArray(new String[0]), 1001);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
         }
     }
 }

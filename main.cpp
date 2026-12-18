@@ -39,6 +39,11 @@
 #include <signal.h>
 #endif
 
+#ifdef Q_OS_ANDROID
+#include <QtAndroid>
+#include <QAndroidJniObject>
+#endif
+
 #ifndef USE_MOBILE
 
 #include <QProxyStyle>
@@ -410,6 +415,14 @@ static void addFonts() {
     } else {
         QApplication *a = new QApplication(argc, argv);
         app = a;
+
+#ifdef Q_OS_ANDROID
+        QAndroidJniObject::callStaticMethod<void>(
+            "com/vedder/vesc/Utils",
+            "requestPermissions",
+            "(Landroid/app/Activity;)V",
+            QtAndroid::androidActivity().object());
+#endif
 
         addFonts();
 
