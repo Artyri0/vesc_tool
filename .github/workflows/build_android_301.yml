@@ -49,30 +49,8 @@ jobs:
           python3 -c '
           import glob
 
-          # 1. Меняем "Material" на "Fusion" во ВСЕХ .cpp файлах (включая mobile/qmlui.cpp)
-          for p in glob.glob("**/*.cpp", recursive=True):
-              s = open(p, "r", encoding="utf-8", errors="ignore").read()
-              if "\"Material\"" in s:
-                  s = s.replace("\"Material\"", "\"Fusion\"")
-                  open(p, "w", encoding="utf-8").write(s)
-                  print("Patched style to Fusion in:", p)
-
-          # 2. Добавляем software backend и Fusion в main.cpp
-          p = "main.cpp"
-          s = open(p, "r", encoding="utf-8").read()
-          if "QT_QUICK_BACKEND" not in s:
-              patch = (
-                  "int main(int argc, char *argv[])\n{\n"
-                  "    qputenv(\"QT_QUICK_BACKEND\", \"software\");\n"
-                  "    qputenv(\"QSG_RENDER_LOOP\", \"basic\");\n"
-                  "    qputenv(\"QT_ANDROID_NO_EXIT_CALL\", \"1\");\n"
-                  "    qputenv(\"QT_QUICK_CONTROLS_STYLE\", \"Fusion\");"
-              )
-              s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
-              open(p, "w", encoding="utf-8").write(s)
-
-          # 3. Перезаписываем qtquickcontrols2.conf на Material Dark (непрозрачные меню/выпадающие списки на Android)
-          fusion_conf = """[Controls]
+          # Перезаписываем qtquickcontrols2*.conf на Material Dark (непрозрачные выпадающие списки на Android)
+          mat_conf = """[Controls]
           Style=Material
 
           [Material]
@@ -82,8 +60,8 @@ jobs:
           Background=#1e1e1e
           Foreground=#ffffff
           """
-          for c in glob.glob("**/qtquickcontrols2.conf", recursive=True):
-              open(c, "w", encoding="utf-8").write(fusion_conf)
+          for c in glob.glob("**/qtquickcontrols2*.conf", recursive=True):
+              open(c, "w", encoding="utf-8").write(mat_conf)
               print("Patched conf:", c)
           '
           sed -i 's/QMAKE_SUBSTITUTES += manifest/#QMAKE_SUBSTITUTES += manifest/' vesc_tool.pro
