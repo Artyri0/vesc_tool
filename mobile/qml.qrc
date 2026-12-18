@@ -6,6 +6,7 @@
     <qresource prefix="/mobile">
         <file>main.qml</file>
         <file>StartPage.qml</file>
+        <file>OpenMiPage.qml</file>
         <file>RtData.qml</file>
         <file>FwUpdate.qml</file>
         <file>FilePicker.qml</file>

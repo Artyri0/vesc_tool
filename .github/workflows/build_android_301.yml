@@ -91,7 +91,7 @@ jobs:
           cp "$QT_TPL_DIR/AndroidManifest.xml" android/AndroidManifest.xml
           cp "$QT_TPL_DIR/res/values/libs.xml" android/res/values/libs.xml
           mkdir -p android/res/drawable
-          cp res/icons/v_icon-256.png android/res/drawable/icon.png
+          cp android/res/drawable-xxhdpi/icon.png android/res/drawable/icon.png
           python3 -c '
           import re
           p = "android/AndroidManifest.xml"

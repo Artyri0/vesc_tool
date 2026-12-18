@@ -445,6 +445,18 @@ ApplicationWindow {
                 anchors.fill: parent
                 asynchronous: true
                 visible: status == Loader.Ready
+                sourceComponent: OpenMiPage {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                }
+            }
+        }
+
+        Page {
+            Loader {
+                anchors.fill: parent
+                asynchronous: true
+                visible: status == Loader.Ready
                 sourceComponent: FwUpdate {
                     anchors.fill: parent
                 }
@@ -527,7 +539,7 @@ ApplicationWindow {
 
                 Repeater {
                     id: rep
-                    model: ["Start", "RT Data", "Profiles", "BMS", "Firmware", "Motor Cfg",
+                    model: ["Start", "RT Data", "Profiles", "BMS", "OpenMi", "Firmware", "Motor Cfg",
                         "App Cfg", "Terminal"]
 
                     TabButton {

@@ -1,0 +1,168 @@
+/*
+    Copyright 2026 OpenMi-VESC
+
+    This file is part of VESC Tool.
+
+    VESC Tool is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    VESC Tool is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <http://www.gnu.org/licenses/>.
+    */
+
+import QtQuick 2.7
+import QtQuick.Controls 2.10
+import QtQuick.Layouts 1.3
+
+import Vedder.vesc.vescinterface 1.0
+import Vedder.vesc.commands 1.0
+
+Item {
+    id: openMiItem
+    property Commands mCommands: VescIf.commands()
+    property string statusText: "Connect and tap Read"
+
+    Timer {
+        id: saveTimer
+        property int step: 0
+        interval: 110
+        repeat: true
+        onTriggered: {
+            if (!VescIf.isPortConnected()) {
+                stop()
+                statusText = "Not connected"
+                return
+            }
+            if (step === 0) {
+                mCommands.sendTerminalCmd("mode 2 " + driveKmh.value + " " + driveCurr.value)
+            } else if (step === 1) {
+                mCommands.sendTerminalCmd("mode 3 " + sportKmh.value + " " + sportCurr.value)
+            } else if (step === 2) {
+                mCommands.sendTerminalCmd("kick " + kickKmh.value)
+                stop()
+            }
+            step++
+        }
+    }
+
+    Connections {
+        target: mCommands
+        function onPrintReceived(str) {
+            var rx = /1\(ECO\)=(\d+)\s*kmh\s*(\d+)%.*2\(D\)=(\d+)\s*kmh\s*(\d+)%.*3\(S\)=(\d+)\s*kmh\s*(\d+)%/
+            var m = str.match(rx)
+            if (m) {
+                ecoKmh.value = parseInt(m[1])
+                ecoCurr.value = parseInt(m[2])
+                driveKmh.value = parseInt(m[3])
+                driveCurr.value = parseInt(m[4])
+                sportKmh.value = parseInt(m[5])
+                sportCurr.value = parseInt(m[6])
+                var mk = str.match(/Kick=(\d+)\s*kmh/)
+                if (mk) {
+                    kickKmh.value = parseInt(mk[1])
+                }
+                statusText = "Loaded from Scooter"
+            } else if (str.indexOf("Saved Kick:") !== -1) {
+                statusText = "Saved to Flash!"
+            }
+        }
+    }
+
+    ScrollView {
+        anchors.fill: parent
+        contentWidth: availableWidth
+        clip: true
+
+        ColumnLayout {
+            width: parent.width
+            spacing: 10
+
+            GroupBox {
+                title: "Ride Modes (ECO / DRIVE / SPORT)"
+                Layout.fillWidth: true
+
+                GridLayout {
+                    anchors.fill: parent
+                    columns: 3
+                    rowSpacing: 8
+                    columnSpacing: 6
+
+                    Label { text: "Mode"; font.bold: true }
+                    Label { text: "Speed (1337=unlim)"; font.bold: true; Layout.fillWidth: true }
+                    Label { text: "Current %"; font.bold: true; Layout.fillWidth: true }
+
+                    Label { text: "ECO" }
+                    SpinBox { id: ecoKmh; from: 5; to: 1338; value: 15; editable: true; Layout.fillWidth: true }
+                    SpinBox { id: ecoCurr; from: 5; to: 100; value: 50; editable: true; Layout.fillWidth: true }
+
+                    Label { text: "DRIVE" }
+                    SpinBox { id: driveKmh; from: 5; to: 1338; value: 25; editable: true; Layout.fillWidth: true }
+                    SpinBox { id: driveCurr; from: 5; to: 100; value: 75; editable: true; Layout.fillWidth: true }
+
+                    Label { text: "SPORT" }
+                    SpinBox { id: sportKmh; from: 5; to: 1338; value: 1337; editable: true; Layout.fillWidth: true }
+                    SpinBox { id: sportCurr; from: 5; to: 100; value: 100; editable: true; Layout.fillWidth: true }
+                }
+            }
+
+            GroupBox {
+                title: "Kickstart"
+                Layout.fillWidth: true
+
+                RowLayout {
+                    anchors.fill: parent
+                    spacing: 10
+                    Label { text: "Min Speed (0 = Zero-Start)"; Layout.fillWidth: true }
+                    SpinBox { id: kickKmh; from: 0; to: 15; value: 0; editable: true }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Button {
+                    text: "Read"
+                    Layout.fillWidth: true
+                    onClicked: {
+                        if (!VescIf.isPortConnected()) {
+                            statusText = "Not connected"
+                            return
+                        }
+                        statusText = "Reading..."
+                        mCommands.sendTerminalCmd("mode")
+                    }
+                }
+
+                Button {
+                    text: "Save to Flash"
+                    Layout.fillWidth: true
+                    onClicked: {
+                        if (!VescIf.isPortConnected()) {
+                            statusText = "Not connected"
+                            return
+                        }
+                        statusText = "Saving..."
+                        mCommands.sendTerminalCmd("mode 1 " + ecoKmh.value + " " + ecoCurr.value)
+                        saveTimer.step = 0
+                        saveTimer.restart()
+                    }
+                }
+            }
+
+            Label {
+                text: statusText
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                opacity: 0.85
+            }
+        }
+    }
+}
