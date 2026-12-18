@@ -79,6 +79,14 @@ public class Utils
         }
     }
 
+    public static boolean hasBlePermissions(Activity activity) {
+        if (activity == null || Build.VERSION.SDK_INT < 31) {
+            return true;
+        }
+        return activity.checkSelfPermission("android.permission.BLUETOOTH_SCAN") == PackageManager.PERMISSION_GRANTED &&
+               activity.checkSelfPermission("android.permission.BLUETOOTH_CONNECT") == PackageManager.PERMISSION_GRANTED;
+    }
+
     public static void requestPermissions(Activity activity) {
         if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return;

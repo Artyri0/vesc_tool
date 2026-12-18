@@ -23,6 +23,10 @@
 #include <QDebug>
 #include <QLowEnergyConnectionParameters>
 #include <QSettings>
+#ifdef Q_OS_ANDROID
+#include <QtAndroid>
+#include <QAndroidJniObject>
+#endif
 
 BleUart::BleUart(QObject *parent) : QObject(parent)
 {
@@ -52,6 +56,20 @@ BleUart::~BleUart() {
 
 void BleUart::startScan()
 {
+#ifdef Q_OS_ANDROID
+    jboolean ok = QAndroidJniObject::callStaticMethod<jboolean>(
+        "com/vedder/vesc/Utils", "hasBlePermissions", "(Landroid/app/Activity;)Z",
+        QtAndroid::androidActivity().object());
+    if (!ok) {
+        QAndroidJniObject::callStaticMethod<void>(
+            "com/vedder/vesc/Utils", "requestPermissions", "(Landroid/app/Activity;)V",
+            QtAndroid::androidActivity().object());
+        mDevs.clear();
+        mScanFinished = true;
+        emit scanDone(mDevs, true);
+        return;
+    }
+#endif
     init();
 
     mDevs.clear();
@@ -61,6 +79,17 @@ void BleUart::startScan()
 
 void BleUart::startConnect(QString addr)
 {
+#ifdef Q_OS_ANDROID
+    jboolean ok = QAndroidJniObject::callStaticMethod<jboolean>(
+        "com/vedder/vesc/Utils", "hasBlePermissions", "(Landroid/app/Activity;)Z",
+        QtAndroid::androidActivity().object());
+    if (!ok) {
+        QAndroidJniObject::callStaticMethod<void>(
+            "com/vedder/vesc/Utils", "requestPermissions", "(Landroid/app/Activity;)V",
+            QtAndroid::androidActivity().object());
+        return;
+    }
+#endif
     init();
 
     disconnectBle();
