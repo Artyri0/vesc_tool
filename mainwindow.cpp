@@ -118,7 +118,7 @@ MainWindow::MainWindow(QWidget *parent) :
 {
     ui->setupUi(this);
 
-    this->setWindowIcon(QIcon(":/res/icon.svg"));
+    this->setWindowIcon(QIcon(":/res/icons/v_icon-256.png"));
 
     QString theme = Utility::getThemePath();
     ui->actionParameterEditorMcconf->setIcon(QPixmap(theme + "icons/Horizontal Settings Mixer-96.png"));
