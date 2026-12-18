@@ -1313,6 +1313,12 @@ void MainWindow::reloadPages()
     ui->pageWidget->addWidget(mPageFirmware);
     addPageItem(tr("Firmware"),  theme + "icons/Electronics-96.png", "", true);
 
+    mPageOpenMi = new PageOpenMi(this);
+    mPageOpenMi->setVesc(mVesc);
+    ui->pageWidget->addWidget(mPageOpenMi);
+    addPageItem(tr("OpenMi Scooter"), theme + "icons/openmi-96.png", "", true);
+    mPageNameIdList.insert("openmi", ui->pageList->count() - 1);
+
     mPageMotorSettings = new PageMotorSettings(this);
     mPageMotorSettings->setVesc(mVesc);
     ui->pageWidget->addWidget(mPageMotorSettings);
@@ -1383,12 +1389,6 @@ void MainWindow::reloadPages()
     addPageItem(tr("Comparison"),  theme + "icons/Calculator-96.png",
                 theme + "icons/mcconf.png", false, true);
     mPageNameIdList.insert("motor_comparison", ui->pageList->count() - 1);
-
-    mPageOpenMi = new PageOpenMi(this);
-    mPageOpenMi->setVesc(mVesc);
-    ui->pageWidget->addWidget(mPageOpenMi);
-    addPageItem(tr("OpenMi Scooter"), theme + "icons/EUC-96.png", "", true);
-    mPageNameIdList.insert("openmi", ui->pageList->count() - 1);
 
     mPageAppSettings = new PageAppSettings(this);
     mPageAppSettings->setVesc(mVesc);

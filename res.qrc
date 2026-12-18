@@ -144,6 +144,7 @@
         <file>res/icons/Gyroscope-96.png</file>
         <file>res/icons/Electronics-96.png</file>
         <file>res/icons/EUC-96.png</file>
+        <file>res/icons/openmi-96.png</file>
         <file>res/icons/Download-96.png</file>
         <file>res/icons/Down-96.png</file>
         <file>res/icons/Disconnected-96.png</file>
@@ -248,6 +249,7 @@
         <file>res/+theme_light/icons/expand_on.png</file>
         <file>res/+theme_light/icons/expand_off.png</file>
         <file>res/+theme_light/icons/EUC-96.png</file>
+        <file>res/+theme_light/icons/openmi-96.png</file>
         <file>res/+theme_light/icons/Electronics-96.png</file>
         <file>res/+theme_light/icons/Download-96.png</file>
         <file>res/+theme_light/icons/Down-96.png</file>
