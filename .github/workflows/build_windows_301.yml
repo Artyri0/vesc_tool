@@ -29,7 +29,6 @@ jobs:
           version: '5.15.2'
           target: 'desktop'
           arch: 'win64_mingw81'
-          modules: 'qtconnectivity qtlocation qtgamepad qtquickcontrols2 qtgraphicaleffects'
           install-deps: 'false'
 
       - name: Build VESC Tool 3.01 Windows
