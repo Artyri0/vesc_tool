@@ -79,6 +79,13 @@ Item {
                 id: enumBox
                 Layout.fillWidth: true
 
+                popup.background: Rectangle {
+                    color: "#2b2b2b"
+                    border.color: "#555555"
+                    border.width: 1
+                    radius: 4
+                }
+
                 background: Rectangle {
                     implicitHeight: 35
                     color: enumBox.hovered ? Utility.getAppHexColor("lightBackground") : Utility.getAppHexColor("normalBackground")

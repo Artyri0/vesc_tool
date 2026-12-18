@@ -87,6 +87,13 @@ Item {
                     parent: terminalPageItem
                     y: parent.height - implicitHeight
                     width: parent.width
+                    background: Rectangle {
+                        implicitWidth: 200
+                        color: "#2b2b2b"
+                        border.color: "#555555"
+                        border.width: 1
+                        radius: 4
+                    }
 
                     MenuItem {
                         text: "Print Faults"

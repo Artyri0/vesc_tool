@@ -123,6 +123,13 @@ Item {
                 id: pageBox
                 Layout.fillWidth: true
 
+                popup.background: Rectangle {
+                    color: "#2b2b2b"
+                    border.color: "#555555"
+                    border.width: 1
+                    radius: 4
+                }
+
                 model: VescIf.mcConfig().getParamGroups()
 
                 onCurrentTextChanged: {
@@ -141,6 +148,13 @@ Item {
             ComboBox {
                 id: tabBox
                 Layout.fillWidth: true
+
+                popup.background: Rectangle {
+                    color: "#2b2b2b"
+                    border.color: "#555555"
+                    border.width: 1
+                    radius: 4
+                }
                 
                 onCurrentTextChanged: {
                     updateEditors()
@@ -199,6 +213,13 @@ Item {
                     parent: confPageMotorItem
                     y: parent.height - implicitHeight
                     width: parent.width
+                    background: Rectangle {
+                        implicitWidth: 200
+                        color: "#2b2b2b"
+                        border.color: "#555555"
+                        border.width: 1
+                        radius: 4
+                    }
 
 
 

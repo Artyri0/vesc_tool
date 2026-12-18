@@ -136,6 +136,12 @@ Item {
                             Layout.preferredHeight: 48
                             Layout.fillWidth: true
                             Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                            popup.background: Rectangle {
+                                color: "#2b2b2b"
+                                border.color: "#555555"
+                                border.width: 1
+                                radius: 4
+                            }
 
                             textRole: "key"
                             model: ListModel {
@@ -180,6 +186,12 @@ Item {
                             Layout.preferredHeight: 48
                             Layout.fillWidth: true
                             Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                            popup.background: Rectangle {
+                                color: "#2b2b2b"
+                                border.color: "#555555"
+                                border.width: 1
+                                radius: 4
+                            }
 
                             textRole: "key"
                             model: ListModel {
@@ -327,6 +339,12 @@ Item {
                             Layout.preferredHeight: 48
                             Layout.fillWidth: true
                             Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                            popup.background: Rectangle {
+                                color: "#2b2b2b"
+                                border.color: "#555555"
+                                border.width: 1
+                                radius: 4
+                            }
 
                             textRole: "key"
                             model: ListModel {

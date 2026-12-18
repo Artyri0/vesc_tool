@@ -300,6 +300,13 @@ Item {
                     Menu {
                         id: menu
                         width: 500
+                        background: Rectangle {
+                            implicitWidth: 200
+                            color: "#2b2b2b"
+                            border.color: "#555555"
+                            border.width: 1
+                            radius: 4
+                        }
 
                         MenuItem {
                             text: "Read current configuration"
