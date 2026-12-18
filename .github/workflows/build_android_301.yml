@@ -71,20 +71,16 @@ jobs:
               s = s.replace("int main(int argc, char *argv[])\n{", patch, 1)
               open(p, "w", encoding="utf-8").write(s)
 
-          # 3. Перезаписываем qtquickcontrols2.conf на Fusion Dark
+          # 3. Перезаписываем qtquickcontrols2.conf на Material Dark (непрозрачные меню/выпадающие списки на Android)
           fusion_conf = """[Controls]
-          Style=Fusion
+          Style=Material
 
-          [Fusion]
-          Palette\\Window=#262626
-          Palette\\WindowText=#ffffff
-          Palette\\Base=#1e1e1e
-          Palette\\AlternateBase=#2d2d2d
-          Palette\\Text=#ffffff
-          Palette\\Button=#333333
-          Palette\\ButtonText=#ffffff
-          Palette\\Highlight=#2a82da
-          Palette\\HighlightedText=#ffffff
+          [Material]
+          Theme=Dark
+          Accent=#2a82da
+          Primary=#262626
+          Background=#1e1e1e
+          Foreground=#ffffff
           """
           for c in glob.glob("**/qtquickcontrols2.conf", recursive=True):
               open(c, "w", encoding="utf-8").write(fusion_conf)
@@ -95,8 +91,7 @@ jobs:
           cp "$QT_TPL_DIR/AndroidManifest.xml" android/AndroidManifest.xml
           cp "$QT_TPL_DIR/res/values/libs.xml" android/res/values/libs.xml
           mkdir -p android/res/drawable
-          ICON_SRC=$(find . -maxdepth 4 -iname "*icon*.png" | head -n 1)
-          [ -n "$ICON_SRC" ] && cp "$ICON_SRC" android/res/drawable/icon.png
+          cp res/icons/v_icon-256.png android/res/drawable/icon.png
           python3 -c '
           import re
           p = "android/AndroidManifest.xml"
