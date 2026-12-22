@@ -84,6 +84,36 @@ PageOpenMi::PageOpenMi(QWidget *parent) :
     kickGrid->setColumnStretch(1, 1);
     root->addWidget(kickBox);
 
+    // DPC Curve Group
+    auto *dpcBox = new QGroupBox(tr("DPC Throttle Curve"), this);
+    auto *dpcGrid = new QGridLayout(dpcBox);
+    dpcGrid->setSpacing(8);
+    mDpcCurve = new QComboBox(dpcBox);
+    mDpcCurve->addItems({tr("Flat (Linear)"), tr("Quadratic (x^2)"), tr("Cubic (x^3)")});
+    dpcGrid->addWidget(new QLabel(tr("Curve Type"), dpcBox), 0, 0);
+    dpcGrid->addWidget(mDpcCurve, 0, 1);
+    dpcGrid->setColumnStretch(0, 1);
+    dpcGrid->setColumnStretch(1, 1);
+    root->addWidget(dpcBox);
+
+    // Cruise Control Group
+    auto *cruiseBox = new QGroupBox(tr("Cruise Control"), this);
+    auto *cruiseGrid = new QGridLayout(cruiseBox);
+    cruiseGrid->setSpacing(8);
+    mCruiseMode = new QComboBox(cruiseBox);
+    mCruiseMode->addItems({tr("Off"), tr("Time (Hold)"), tr("Single-Tap (Button)"), tr("Double-Tap (Throttle)")});
+    mCruiseDelay = makeSpin(cruiseBox, 1, 10, 4, " s");
+    mCruiseBeep = new QCheckBox(tr("Beep on Engage"), cruiseBox);
+    mCruiseBeep->setChecked(true);
+    cruiseGrid->addWidget(new QLabel(tr("Mode"), cruiseBox), 0, 0);
+    cruiseGrid->addWidget(mCruiseMode, 0, 1);
+    cruiseGrid->addWidget(new QLabel(tr("Time Delay"), cruiseBox), 1, 0);
+    cruiseGrid->addWidget(mCruiseDelay, 1, 1);
+    cruiseGrid->addWidget(mCruiseBeep, 2, 0, 1, 2);
+    cruiseGrid->setColumnStretch(0, 1);
+    cruiseGrid->setColumnStretch(1, 1);
+    root->addWidget(cruiseBox);
+
     root->addStretch(1);
 }
 
@@ -118,6 +148,11 @@ void PageOpenMi::saveToFlash()
     const QString c2 = QString("mode 2 %1 %2").arg(mDriveKmh->value()).arg(mDriveCurr->value());
     const QString c3 = QString("mode 3 %1 %2").arg(mSportKmh->value()).arg(mSportCurr->value());
     const QString c4 = QString("kick %1").arg(mKickKmh->value());
+    const QString c5 = QString("dpc %1").arg(mDpcCurve->currentIndex());
+    const QString c6 = QString("cruise %1 %2 %3")
+                           .arg(mCruiseMode->currentIndex())
+                           .arg(mCruiseDelay->value())
+                           .arg(mCruiseBeep->isChecked() ? 1 : 0);
 
     mVesc->commands()->sendTerminalCmd(c1);
     QTimer::singleShot(100, this, [this, c2]() {
@@ -128,6 +163,12 @@ void PageOpenMi::saveToFlash()
     });
     QTimer::singleShot(300, this, [this, c4]() {
         if (mVesc && mVesc->isPortConnected()) mVesc->commands()->sendTerminalCmd(c4);
+    });
+    QTimer::singleShot(400, this, [this, c5]() {
+        if (mVesc && mVesc->isPortConnected()) mVesc->commands()->sendTerminalCmd(c5);
+    });
+    QTimer::singleShot(500, this, [this, c6]() {
+        if (mVesc && mVesc->isPortConnected()) mVesc->commands()->sendTerminalCmd(c6);
     });
 }
 
@@ -149,8 +190,20 @@ void PageOpenMi::onPrintReceived(QString str)
         if (mk.hasMatch()) {
             mKickKmh->setValue(mk.captured(1).toInt());
         }
+        static const QRegularExpression rxDpc("DPC=(\\d+)");
+        auto md = rxDpc.match(str);
+        if (md.hasMatch()) {
+            mDpcCurve->setCurrentIndex(qBound(0, md.captured(1).toInt(), 2));
+        }
+        static const QRegularExpression rxCruise("Cruise=(\\d+),\\s*Delay=(\\d+),\\s*Beep=(\\d+)");
+        auto mc = rxCruise.match(str);
+        if (mc.hasMatch()) {
+            mCruiseMode->setCurrentIndex(qBound(0, mc.captured(1).toInt(), 3));
+            mCruiseDelay->setValue(qBound(1, mc.captured(2).toInt(), 10));
+            mCruiseBeep->setChecked(mc.captured(3).toInt() != 0);
+        }
         if (mVesc) mVesc->emitStatusMessage(tr("OpenMi: Loaded from Scooter"), true);
-    } else if (str.contains("Saved Kick:")) {
+    } else if (str.contains("Saved Cruise:") || str.contains("Saved Kick:")) {
         if (mVesc) mVesc->emitStatusMessage(tr("OpenMi: Saved to Flash!"), true);
     }
 }

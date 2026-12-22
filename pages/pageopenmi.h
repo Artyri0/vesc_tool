@@ -22,6 +22,8 @@
 
 #include <QWidget>
 #include <QSpinBox>
+#include <QComboBox>
+#include <QCheckBox>
 #include <QLabel>
 #include "vescinterface.h"
 
@@ -48,6 +50,10 @@ private:
     QSpinBox *mSportKmh = nullptr;
     QSpinBox *mSportCurr = nullptr;
     QSpinBox *mKickKmh = nullptr;
+    QComboBox *mDpcCurve = nullptr;
+    QComboBox *mCruiseMode = nullptr;
+    QSpinBox *mCruiseDelay = nullptr;
+    QCheckBox *mCruiseBeep = nullptr;
 };
 
 #endif // PAGEOPENMI_H

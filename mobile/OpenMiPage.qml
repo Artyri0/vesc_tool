@@ -46,6 +46,10 @@ Item {
                 mCommands.sendTerminalCmd("mode 3 " + sportKmh.value + " " + sportCurr.value)
             } else if (step === 2) {
                 mCommands.sendTerminalCmd("kick " + kickKmh.value)
+            } else if (step === 3) {
+                mCommands.sendTerminalCmd("dpc " + dpcCurve.currentIndex)
+            } else if (step === 4) {
+                mCommands.sendTerminalCmd("cruise " + cruiseMode.currentIndex + " " + cruiseDelay.value + " " + (cruiseBeep.checked ? 1 : 0))
                 stop()
             }
             step++
@@ -68,8 +72,18 @@ Item {
                 if (mk) {
                     kickKmh.value = parseInt(mk[1])
                 }
+                var md = str.match(/DPC=(\d+)/)
+                if (md) {
+                    dpcCurve.currentIndex = Math.min(2, Math.max(0, parseInt(md[1])))
+                }
+                var mc = str.match(/Cruise=(\d+),\s*Delay=(\d+),\s*Beep=(\d+)/)
+                if (mc) {
+                    cruiseMode.currentIndex = Math.min(3, Math.max(0, parseInt(mc[1])))
+                    cruiseDelay.value = Math.min(10, Math.max(1, parseInt(mc[2])))
+                    cruiseBeep.checked = (parseInt(mc[3]) !== 0)
+                }
                 statusText = "Loaded from Scooter"
-            } else if (str.indexOf("Saved Kick:") !== -1) {
+            } else if (str.indexOf("Saved Cruise:") !== -1 || str.indexOf("Saved Kick:") !== -1) {
                 statusText = "Saved to Flash!"
             }
         }
@@ -121,6 +135,56 @@ Item {
                     spacing: 10
                     Label { text: "Min Speed (0 = Zero-Start)"; Layout.fillWidth: true }
                     SpinBox { id: kickKmh; from: 0; to: 15; value: 0; editable: true }
+                }
+            }
+
+            GroupBox {
+                title: "DPC Throttle Curve"
+                Layout.fillWidth: true
+
+                RowLayout {
+                    anchors.fill: parent
+                    spacing: 10
+                    Label { text: "Curve"; Layout.fillWidth: true }
+                    ComboBox {
+                        id: dpcCurve
+                        Layout.fillWidth: true
+                        model: ["Flat (Linear)", "Quadratic (x^2)", "Cubic (x^3)"]
+                    }
+                }
+            }
+
+            GroupBox {
+                title: "Cruise Control"
+                Layout.fillWidth: true
+
+                GridLayout {
+                    anchors.fill: parent
+                    columns: 2
+                    rowSpacing: 8
+                    columnSpacing: 8
+
+                    Label { text: "Mode"; Layout.fillWidth: true }
+                    ComboBox {
+                        id: cruiseMode
+                        Layout.fillWidth: true
+                        model: ["Off", "Time (Hold)", "Single-Tap (Button)", "Double-Tap (Throttle)"]
+                    }
+
+                    Label { text: "Time Delay (s)"; Layout.fillWidth: true }
+                    SpinBox {
+                        id: cruiseDelay
+                        from: 1; to: 10; value: 4; editable: true
+                        enabled: cruiseMode.currentIndex === 1
+                        Layout.fillWidth: true
+                    }
+
+                    CheckBox {
+                        id: cruiseBeep
+                        text: "Beep on Engage"
+                        checked: true
+                        Layout.columnSpan: 2
+                    }
                 }
             }
 
