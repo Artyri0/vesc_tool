@@ -50,7 +50,6 @@ private:
     QSpinBox *mSportKmh = nullptr;
     QSpinBox *mSportCurr = nullptr;
     QSpinBox *mKickKmh = nullptr;
-    QComboBox *mDpcCurve = nullptr;
     QComboBox *mCruiseMode = nullptr;
     QSpinBox *mCruiseDelay = nullptr;
     QCheckBox *mCruiseBeep = nullptr;

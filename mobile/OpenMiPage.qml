@@ -47,8 +47,6 @@ Item {
             } else if (step === 2) {
                 mCommands.sendTerminalCmd("kick " + kickKmh.value)
             } else if (step === 3) {
-                mCommands.sendTerminalCmd("dpc " + dpcCurve.currentIndex)
-            } else if (step === 4) {
                 mCommands.sendTerminalCmd("cruise " + cruiseMode.currentIndex + " " + cruiseDelay.value + " " + (cruiseBeep.checked ? 1 : 0))
                 stop()
             }
@@ -72,13 +70,9 @@ Item {
                 if (mk) {
                     kickKmh.value = parseInt(mk[1])
                 }
-                var md = str.match(/DPC=(\d+)/)
-                if (md) {
-                    dpcCurve.currentIndex = Math.min(2, Math.max(0, parseInt(md[1])))
-                }
                 var mc = str.match(/Cruise=(\d+),\s*Delay=(\d+),\s*Beep=(\d+)/)
                 if (mc) {
-                    cruiseMode.currentIndex = Math.min(3, Math.max(0, parseInt(mc[1])))
+                    cruiseMode.currentIndex = Math.min(2, Math.max(0, parseInt(mc[1])))
                     cruiseDelay.value = Math.min(10, Math.max(1, parseInt(mc[2])))
                     cruiseBeep.checked = (parseInt(mc[3]) !== 0)
                 }
@@ -139,22 +133,6 @@ Item {
             }
 
             GroupBox {
-                title: "DPC Throttle Curve"
-                Layout.fillWidth: true
-
-                RowLayout {
-                    anchors.fill: parent
-                    spacing: 10
-                    Label { text: "Curve"; Layout.fillWidth: true }
-                    ComboBox {
-                        id: dpcCurve
-                        Layout.fillWidth: true
-                        model: ["Flat (Linear)", "Quadratic (x^2)", "Cubic (x^3)"]
-                    }
-                }
-            }
-
-            GroupBox {
                 title: "Cruise Control"
                 Layout.fillWidth: true
 
@@ -168,7 +146,7 @@ Item {
                     ComboBox {
                         id: cruiseMode
                         Layout.fillWidth: true
-                        model: ["Off", "Time (Hold)", "Single-Tap (Button)", "Double-Tap (Throttle)"]
+                        model: ["Off", "Time (Hold)", "Double-Tap (Throttle)"]
                     }
 
                     Label { text: "Time Delay (s)"; Layout.fillWidth: true }
