@@ -32,7 +32,7 @@ Item {
     Timer {
         id: saveTimer
         property int step: 0
-        interval: 110
+        interval: 350
         repeat: true
         onTriggered: {
             if (!VescIf.isPortConnected()) {

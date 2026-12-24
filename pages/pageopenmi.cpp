@@ -157,16 +157,16 @@ void PageOpenMi::saveToFlash()
                            .arg(mCruiseBeep->isChecked() ? 1 : 0);
 
     mVesc->commands()->sendTerminalCmd(c1);
-    QTimer::singleShot(100, this, [this, c2]() {
+    QTimer::singleShot(350, this, [this, c2]() {
         if (mVesc && mVesc->isPortConnected()) mVesc->commands()->sendTerminalCmd(c2);
     });
-    QTimer::singleShot(200, this, [this, c3]() {
+    QTimer::singleShot(700, this, [this, c3]() {
         if (mVesc && mVesc->isPortConnected()) mVesc->commands()->sendTerminalCmd(c3);
     });
-    QTimer::singleShot(300, this, [this, c4]() {
+    QTimer::singleShot(1050, this, [this, c4]() {
         if (mVesc && mVesc->isPortConnected()) mVesc->commands()->sendTerminalCmd(c4);
     });
-    QTimer::singleShot(400, this, [this, c5]() {
+    QTimer::singleShot(1400, this, [this, c5]() {
         if (mVesc && mVesc->isPortConnected()) mVesc->commands()->sendTerminalCmd(c5);
     });
 }
