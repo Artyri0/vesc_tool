@@ -38,6 +38,9 @@ public:
     void readFromScooter();
     void saveToFlash();
 
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private slots:
     void onPrintReceived(QString str);
 

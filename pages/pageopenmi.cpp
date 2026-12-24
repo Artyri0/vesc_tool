@@ -22,6 +22,7 @@
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QRegularExpression>
+#include <QShowEvent>
 #include <QTimer>
 
 PageOpenMi::PageOpenMi(QWidget *parent) :
@@ -120,7 +121,17 @@ void PageOpenMi::setVesc(VescInterface *vesc)
     if (mVesc) {
         connect(mVesc->commands(), &Commands::printReceived,
                 this, &PageOpenMi::onPrintReceived, Qt::UniqueConnection);
+        connect(mVesc->mcConfig(), &ConfigParams::updated,
+                this, [this]() {
+                    QTimer::singleShot(150, this, &PageOpenMi::readFromScooter);
+                }, Qt::UniqueConnection);
     }
+}
+
+void PageOpenMi::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    readFromScooter();
 }
 
 void PageOpenMi::readFromScooter()

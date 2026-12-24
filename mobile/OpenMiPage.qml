@@ -54,6 +54,22 @@ Item {
         }
     }
 
+    onVisibleChanged: {
+        if (visible && VescIf.isPortConnected()) {
+            statusText = "Reading..."
+            mCommands.sendTerminalCmd("mode")
+        }
+    }
+
+    Connections {
+        target: VescIf.mcConfig()
+        function onUpdated() {
+            if (VescIf.isPortConnected()) {
+                mCommands.sendTerminalCmd("mode")
+            }
+        }
+    }
+
     Connections {
         target: mCommands
         function onPrintReceived(str) {
