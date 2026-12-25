@@ -73,7 +73,7 @@ Item {
     Connections {
         target: mCommands
         function onPrintReceived(str) {
-            var rx = /1\(ECO\)=(\d+)\s*kmh\s*(\d+)%.*2\(D\)=(\d+)\s*kmh\s*(\d+)%.*3\(S\)=(\d+)\s*kmh\s*(\d+)%/
+            var rx = /1\(ECO\)=(\d+)\s*kmh\s*(\d+)[A%].*2\(D\)=(\d+)\s*kmh\s*(\d+)[A%].*3\(S\)=(\d+)\s*kmh\s*(\d+)[A%]/
             var m = str.match(rx)
             if (m) {
                 ecoKmh.value = parseInt(m[1])
@@ -120,19 +120,19 @@ Item {
 
                     Label { text: "Mode"; font.bold: true }
                     Label { text: "Speed (1337=unlim)"; font.bold: true; Layout.fillWidth: true }
-                    Label { text: "Current %"; font.bold: true; Layout.fillWidth: true }
+                    Label { text: "Current (A)"; font.bold: true; Layout.fillWidth: true }
 
                     Label { text: "ECO" }
                     SpinBox { id: ecoKmh; from: 5; to: 1338; value: 15; editable: true; Layout.fillWidth: true }
-                    SpinBox { id: ecoCurr; from: 5; to: 100; value: 50; editable: true; Layout.fillWidth: true }
+                    SpinBox { id: ecoCurr; from: 3; to: 45; value: 14; editable: true; Layout.fillWidth: true }
 
                     Label { text: "DRIVE" }
                     SpinBox { id: driveKmh; from: 5; to: 1338; value: 25; editable: true; Layout.fillWidth: true }
-                    SpinBox { id: driveCurr; from: 5; to: 100; value: 75; editable: true; Layout.fillWidth: true }
+                    SpinBox { id: driveCurr; from: 3; to: 45; value: 21; editable: true; Layout.fillWidth: true }
 
                     Label { text: "SPORT" }
                     SpinBox { id: sportKmh; from: 5; to: 1338; value: 1337; editable: true; Layout.fillWidth: true }
-                    SpinBox { id: sportCurr; from: 5; to: 100; value: 100; editable: true; Layout.fillWidth: true }
+                    SpinBox { id: sportCurr; from: 3; to: 45; value: 28; editable: true; Layout.fillWidth: true }
                 }
             }
 

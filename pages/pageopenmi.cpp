@@ -47,15 +47,15 @@ PageOpenMi::PageOpenMi(QWidget *parent) :
     modesGrid->setSpacing(8);
 
     mEcoKmh    = makeSpin(modesBox, 5, 1338, 15, " km/h");
-    mEcoCurr   = makeSpin(modesBox, 5, 100,  50, " %");
+    mEcoCurr   = makeSpin(modesBox, 3, 45,   14, " A");
     mDriveKmh  = makeSpin(modesBox, 5, 1338, 25, " km/h");
-    mDriveCurr = makeSpin(modesBox, 5, 100,  75, " %");
+    mDriveCurr = makeSpin(modesBox, 3, 45,   21, " A");
     mSportKmh  = makeSpin(modesBox, 5, 1338, 1337, " km/h");
-    mSportCurr = makeSpin(modesBox, 5, 100,  100, " %");
+    mSportCurr = makeSpin(modesBox, 3, 45,   28, " A");
 
     modesGrid->addWidget(new QLabel(tr("<b>Mode</b>"), modesBox), 0, 0);
     modesGrid->addWidget(new QLabel(tr("<b>Speed Limit (1337 = unlimited)</b>"), modesBox), 0, 1);
-    modesGrid->addWidget(new QLabel(tr("<b>Current / Power Scale</b>"), modesBox), 0, 2);
+    modesGrid->addWidget(new QLabel(tr("<b>Battery Current Limit (A)</b>"), modesBox), 0, 2);
 
     modesGrid->addWidget(new QLabel(tr("ECO"), modesBox), 1, 0);
     modesGrid->addWidget(mEcoKmh, 1, 1);
@@ -174,7 +174,7 @@ void PageOpenMi::saveToFlash()
 void PageOpenMi::onPrintReceived(QString str)
 {
     static const QRegularExpression rxModes(
-        "1\\(ECO\\)=(\\d+)\\s*kmh\\s*(\\d+)%.*2\\(D\\)=(\\d+)\\s*kmh\\s*(\\d+)%.*3\\(S\\)=(\\d+)\\s*kmh\\s*(\\d+)%");
+        "1\\(ECO\\)=(\\d+)\\s*kmh\\s*(\\d+)[A%].*2\\(D\\)=(\\d+)\\s*kmh\\s*(\\d+)[A%].*3\\(S\\)=(\\d+)\\s*kmh\\s*(\\d+)[A%]");
     auto m = rxModes.match(str);
     if (m.hasMatch()) {
         mEcoKmh->setValue(m.captured(1).toInt());
