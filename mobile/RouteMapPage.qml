@@ -100,6 +100,7 @@ Item {
 
         MouseArea {
             anchors.fill: parent
+            preventStealing: true
             property real lastX: 0
             property real lastY: 0
             property bool dragging: false
@@ -402,7 +403,8 @@ Item {
                     Layout.fillWidth: true
                     text: routeMap.recording ? "Stop Rec" : "Record Route"
                     highlighted: true
-                    Material.accent: routeMap.recording ? vescRed : vescAccent
+                    Material.background: routeMap.recording ? vescRed : vescAccent
+                    Material.foreground: "#FFFFFF"
                     onClicked: {
                         if (!routeMap.recording) {
                             if (VescIf.isPortConnected() && !VescIf.isRtLogOpen()) {
@@ -429,6 +431,8 @@ Item {
                 Button {
                     Layout.fillWidth: true
                     text: "Open CSV"
+                    Material.background: "#383838"
+                    Material.foreground: "#FFFFFF"
                     onClicked: {
                         if (Utility.requestFilePermission()) {
                             csvPicker.folder = mapPage.logFolder

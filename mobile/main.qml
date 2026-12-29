@@ -246,9 +246,12 @@ ApplicationWindow {
         }
     }
 
+    property bool customUiFullscreen: false
+
     SwipeView {
         id: swipeView
         currentIndex: tabBar.currentIndex
+        interactive: !customUiFullscreen && tabBar.currentIndex !== (5 + indexOffset())
         anchors.fill: parent
         anchors.leftMargin: notchLeft*0.75
         anchors.rightMargin: notchRight*0.75
@@ -915,13 +918,13 @@ ApplicationWindow {
             hwUiObj = 0
         }
 
-        swipeView.interactive = true
+        customUiFullscreen = false
         headerBar.visible = true
         tabBar.enabled = true
 
         if (VescIf.isPortConnected() && VescIf.qmlHwLoaded()) {
             if (VescIf.getLastFwRxParams().qmlHwFullscreen) {
-                swipeView.interactive = false
+                customUiFullscreen = true
                 headerBar.visible = false
                 tabBar.enabled = false
             }
@@ -947,13 +950,13 @@ ApplicationWindow {
             appUiObj = 0
         }
 
-        swipeView.interactive = true
+        customUiFullscreen = false
         headerBar.visible = true
         tabBar.enabled = true
 
         if (VescIf.isPortConnected() && VescIf.qmlAppLoaded()) {
             if (VescIf.getLastFwRxParams().qmlAppFullscreen) {
-                swipeView.interactive = false
+                customUiFullscreen = true
                 headerBar.visible = false
                 tabBar.enabled = false
             }

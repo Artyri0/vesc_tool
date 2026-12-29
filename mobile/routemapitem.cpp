@@ -222,10 +222,9 @@ void RouteMapItem::startGps(bool enable)
         if (!mPosSource) {
             mPosSource = QGeoPositionInfoSource::createDefaultSource(this);
             if (mPosSource) {
-                // Prefer high-accuracy satellite GNSS, fall back to all methods
-                mPosSource->setPreferredPositioningMethods(QGeoPositionInfoSource::SatellitePositioningMethods);
-                connect(mPosSource, &QGeoPositionInfoSource::positionUpdated,
-                        this, [this](const QGeoPositionInfo &info) {
+                // Use AllPositioningMethods so indoor Wi-Fi/Cell works immediately AND outdoor GNSS gives full precision
+                mPosSource->setPreferredPositioningMethods(QGeoPositionInfoSource::AllPositioningMethods);
+                auto handlePos = [this](const QGeoPositionInfo &info) {
                     if (!info.isValid() || !info.coordinate().isValid()) {
                         return;
                     }
@@ -268,7 +267,6 @@ void RouteMapItem::startGps(bool enable)
                         } else if (!mHasGpsFix || mGpsSpeedKmh < 0.5) {
                             mGpsSpeedKmh = rawSpdKmh;
                         } else {
-                            // Light EMA to kill single-frame GNSS jitter while keeping instant response
                             mGpsSpeedKmh = 0.55 * rawSpdKmh + 0.45 * mGpsSpeedKmh;
                         }
                     }
@@ -289,14 +287,12 @@ void RouteMapItem::startGps(bool enable)
                         }
                     }
 
-                    // High-precision point filtering: <= 25 m ideal, <= 45 m if first point
                     double maxAcc = mPoints.isEmpty() ? 45.0 : 25.0;
                     if (mRecording && acc <= maxAcc) {
                         bool accept = mPoints.isEmpty();
                         double segDist = 0.0;
                         if (!accept) {
                             segDist = haversineMeters(mPoints.last().lat, mPoints.last().lon, lat, lon);
-                            // High precision: 1.5 m step (or 2.5 m when moving fast)
                             double minStep = (mGpsSpeedKmh > 18.0) ? 2.2 : 1.5;
                             accept = (segDist >= minStep);
                         }
@@ -316,7 +312,6 @@ void RouteMapItem::startGps(bool enable)
                             }
                             pt.distM = mPoints.isEmpty() ? 0.0 : (mPoints.last().distM + (segDist < 500.0 ? segDist : 0.0));
 
-                            // Tight 45 m sliding window for responsive hill/sprint Wh/km
                             pt.whPerKm = 0.0;
                             for (int k = mPoints.size() - 1; k >= 0; --k) {
                                 double dM = pt.distM - mPoints[k].distM;
@@ -333,15 +328,25 @@ void RouteMapItem::startGps(bool enable)
                     }
 
                     if (!mRecording && mPoints.isEmpty()) {
-                        setStatus(QStringLiteral("GNSS ±%1 m").arg(int(std::round(mGpsAccM))));
+                        setStatus(QStringLiteral("GPS ±%1 m").arg(int(std::round(mGpsAccM))));
                     }
                     update();
-                });
+                };
 
-                // Request fastest GNSS updates (250 ms; Android delivers max supported 1–5 Hz)
-                mPosSource->setUpdateInterval(250);
+                connect(mPosSource, &QGeoPositionInfoSource::positionUpdated, this, handlePos);
+
+                // Immediately show last known location while waiting for fresh GNSS fix
+                QGeoPositionInfo lastKnown = mPosSource->lastKnownPosition(false);
+                if (lastKnown.isValid() && lastKnown.coordinate().isValid()) {
+                    handlePos(lastKnown);
+                }
+
+                mPosSource->setUpdateInterval(500);
                 mPosSource->startUpdates();
-                setStatus(QStringLiteral("Searching for satellites"));
+                mPosSource->requestUpdate(5000);
+                if (!mHasGpsFix) {
+                    setStatus(QStringLiteral("Searching for GPS"));
+                }
             } else {
                 setStatus(QStringLiteral("GNSS unavailable"));
             }
