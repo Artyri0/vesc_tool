@@ -457,6 +457,18 @@ ApplicationWindow {
                 anchors.fill: parent
                 asynchronous: true
                 visible: status == Loader.Ready
+                sourceComponent: RouteMapPage {
+                    anchors.fill: parent
+                    pageActive: tabBar.currentIndex == (5 + indexOffset())
+                }
+            }
+        }
+
+        Page {
+            Loader {
+                anchors.fill: parent
+                asynchronous: true
+                visible: status == Loader.Ready
                 sourceComponent: FwUpdate {
                     anchors.fill: parent
                 }
@@ -539,7 +551,7 @@ ApplicationWindow {
 
                 Repeater {
                     id: rep
-                    model: ["Start", "RT Data", "Profiles", "BMS", "OpenMi", "Firmware", "Motor Cfg",
+                    model: ["Start", "RT Data", "Profiles", "BMS", "OpenMi", "Map", "Firmware", "Motor Cfg",
                         "App Cfg", "Terminal"]
 
                     TabButton {
@@ -847,6 +859,11 @@ ApplicationWindow {
                     if (tabBar.currentIndex == (3 + indexOffset())) {
                         interval = 100
                         mCommands.bmsGetValues()
+                    }
+
+                    if (tabBar.currentIndex == (5 + indexOffset())) {
+                        interval = 200
+                        mCommands.getValuesSetup()
                     }
                 }
             }

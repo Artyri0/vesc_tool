@@ -6,6 +6,9 @@ on:
       - release_3_01
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-22.04
@@ -25,20 +28,25 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y openjdk-8-jdk
 
       - name: Install Qt 5.15.2 for Android
-        uses: jurplel/install-qt-action@v3
+        uses: jurplel/install-qt-action@v4
         with:
           version: '5.15.2'
           target: 'android'
           arch: 'android'
           setup-python: 'false'
 
-      - name: Install Android SDK 30 and NDK r21e
+      - name: Install Android SDK 31, Build-Tools 31 and NDK r21e
         run: |
           SDKMGR=/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager
           yes | $SDKMGR --licenses > /dev/null || true
-          $SDKMGR "platforms;android-30" "build-tools;30.0.3" "ndk;21.4.7075529"
+          $SDKMGR "platforms;android-31" "platforms;android-30" "build-tools;31.0.0" "build-tools;30.0.3" "ndk;21.4.7075529"
 
-      - name: Force Fusion Dark style in C++ and Build APK
+      - name: Fetch KDAB android_openssl (TLS 1.3 / HTTPS map tiles)
+        run: |
+          git clone --depth 1 https://github.com/KDAB/android_openssl.git "$RUNNER_TEMP/android_openssl"
+          ls -la "$RUNNER_TEMP/android_openssl/ssl_1.1/arm64-v8a/"
+
+      - name: Configure Material Dark, OpenSSL, Background Service and Build APK
         env:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/21.4.7075529
@@ -49,7 +57,6 @@ jobs:
           python3 -c '
           import glob
 
-          # Перезаписываем qtquickcontrols2*.conf на Material Dark (непрозрачные выпадающие списки на Android)
           mat_conf = """[Controls]
           Style=Material
 
@@ -78,11 +85,16 @@ jobs:
           s = re.sub(r"<uses-sdk[^>]*/>", "", s)
           s = re.sub(r"android:label=\"[^\"]*\"", "android:label=\"VESC Tool\"", s)
           if "android:icon=" not in s:
-              s = s.replace("<application", "<application android:icon=\"@drawable/icon\"", 1)
+              s = s.replace("<application", "<application android:icon=\"@drawable/icon\" android:usesCleartextTraffic=\"true\"", 1)
           else:
-              s = re.sub(r"android:icon=\"[^\"]*\"", "android:icon=\"@drawable/icon\"", s)
+              s = re.sub(r"android:icon=\"[^\"]*\"", "android:icon=\"@drawable/icon\" android:usesCleartextTraffic=\"true\"", s)
           s = re.sub(r"<activity(?![^>]*android:exported=)", "<activity android:exported=\"true\"", s)
-          header = """    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="31"/>
+          bg_meta = "            <meta-data android:name=\"android.app.background_running\" android:value=\"true\"/>\n"
+          if "android.app.background_running" in s:
+              s = re.sub(r"<meta-data android:name=\"android\.app\.background_running\"[^>]*/>", bg_meta.strip(), s)
+          else:
+              s = s.replace("</activity>", bg_meta + "        </activity>", 1)
+          header = """    <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="31"/>
               <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
               <uses-permission android:name="android.permission.BLUETOOTH"/>
@@ -91,24 +103,48 @@ jobs:
               <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+              <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.WAKE_LOCK"/>
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
               <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>\n"""
           s = s.replace("<application", header + "<application", 1)
-          svc = "        <service android:name=\"com.vedder.vesc.VForegroundService\" android:exported=\"false\"/>\n"
+          svc = "        <service android:name=\"com.vedder.vesc.VForegroundService\" android:exported=\"false\" android:foregroundServiceType=\"location\"/>\n"
           s = s.replace("</application>", svc + "</application>", 1)
           open(p, "w", encoding="utf-8").write(s)
           '
           sed -i 's/androidTargetSdkVersion=.*/androidTargetSdkVersion=31/' android/gradle.properties 2>/dev/null || true
+          SSL_DIR="$RUNNER_TEMP/android_openssl/ssl_1.1/arm64-v8a"
           rm -rf build_out && mkdir -p build_out && cd build_out
-          qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang "CONFIG+=release" "CONFIG+=build_mobile" "ANDROID_ABIS=arm64-v8a"
+          qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang \
+            "CONFIG+=release" \
+            "CONFIG+=build_mobile" \
+            "ANDROID_ABIS=arm64-v8a" \
+            "ANDROID_EXTRA_LIBS+=$SSL_DIR/libcrypto_1_1.so" \
+            "ANDROID_EXTRA_LIBS+=$SSL_DIR/libssl_1_1.so"
           make -j$(nproc)
           make install INSTALL_ROOT="$PWD/android-build"
           androiddeployqt --input android-vesc_tool-deployment-settings.json --output "$PWD/android-build" --android-platform android-30 --jdk "$JAVA_HOME" --gradle
+          mkdir -p "$GITHUB_WORKSPACE/release_apk"
+          cp build_out/android-build/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/release_apk/VESC_Tool_OpenMi_3.01_arm64.apk" 2>/dev/null || \
+          cp android-build/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/release_apk/VESC_Tool_OpenMi_3.01_arm64.apk"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: vesc_tool_3_01_arm64_apk
-          path: build_out/android-build/build/outputs/apk/debug/*.apk
+          path: release_apk/VESC_Tool_OpenMi_3.01_arm64.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v3.01-openmi-map
+          name: "VESC Tool OpenMi 3.01 (APK + Route Heatmap)"
+          body: |
+            ### What's New
+            - **Map tab (APK only)**: live GPS + VESC telemetry route recording and saved CSV log viewer with heatmap trail (`km/h`, `W`, `A`, `Tmos °C`, `Wh/km`), Dark/OSM map tiles with offline disk cache, pan/pinch-zoom, and trip stats.
+            - **Updated libraries & background logging**: bundled OpenSSL 1.1 (`KDAB/android_openssl`) for HTTPS tiles, `install-qt-action@v4`, Android SDK 31, `background_running=true`, `ACCESS_BACKGROUND_LOCATION`, and `foregroundServiceType="location"`.
+          files: release_apk/VESC_Tool_OpenMi_3.01_arm64.apk
+          draft: false
+          prerelease: false
