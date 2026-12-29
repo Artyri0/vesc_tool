@@ -37,7 +37,7 @@ RouteMapItem::RouteMapItem(QQuickItem *parent)
     setOpaquePainting(true);
 
     mUseHttps = QSslSocket::supportsSsl();
-    mCacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/openmi_map_tiles_v2";
+    mCacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/openmi_map_tiles_v3";
     QDir().mkpath(mCacheDir);
 
     connect(&mNet, &QNetworkAccessManager::finished, this, &RouteMapItem::onTileReply);
@@ -170,7 +170,7 @@ void RouteMapItem::setHeatMode(int mode)
 
 void RouteMapItem::setMapStyle(int style)
 {
-    style = (style == 1) ? 1 : 0;
+    style = std::max(0, std::min(2, style));
     if (mMapStyle != style) {
         mMapStyle = style;
         emit mapStyleChanged();
@@ -665,65 +665,79 @@ void RouteMapItem::requestTile(int style, int z, int x, int y)
         return;
     }
 
-    static const char *subs[3] = {"a", "b", "c"};
-    const char *sub = subs[(std::abs(x + y)) % 3];
-    QString scheme = mUseHttps ? QStringLiteral("https") : QStringLiteral("http");
-
-    // Carto @2x tiles (512x512 HiDPI) work over both HTTPS and HTTP
+    // Free, no-API-key tile servers:
+    // style 0: OSM with client-side Dark cartographic filter
+    // style 1: OSM standard Light
+    // style 2: Esri World Imagery Satellite (note: {z}/{y}/{x})
     QString urlStr;
-    if (style == 0) {
-        urlStr = QStringLiteral("%1://%2.basemaps.cartocdn.com/dark_all/%3/%4/%5@2x.png")
-                     .arg(scheme).arg(sub).arg(z).arg(x).arg(y);
+    if (style == 2) {
+        urlStr = QStringLiteral("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%1/%2/%3")
+                     .arg(z).arg(y).arg(x);
     } else {
-        urlStr = QStringLiteral("%1://%2.basemaps.cartocdn.com/rastertiles/voyager/%3/%4/%5@2x.png")
-                     .arg(scheme).arg(sub).arg(z).arg(x).arg(y);
+        urlStr = QStringLiteral("https://tile.openstreetmap.org/%1/%2/%3.png")
+                     .arg(z).arg(x).arg(y);
     }
 
     QUrl tileUrl(urlStr);
     QNetworkRequest req(tileUrl);
-    req.setRawHeader("User-Agent", "VESC-Tool-OpenMi/3.01 (Android)");
+    req.setRawHeader("User-Agent", "VESC-Tool-OpenMi/3.01 (Android; +https://github.com/Artyri0/vesc_tool)");
     req.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
 
     mTilePending.insert(key, true);
     QNetworkReply *reply = mNet.get(req);
     reply->setProperty("tileKey", key);
     reply->setProperty("tilePath", path);
+    reply->setProperty("tileStyle", style);
+}
+
+static QImage applyDarkMapFilter(const QImage &src)
+{
+    QImage img = src.convertToFormat(QImage::Format_RGB32);
+    const int h = img.height();
+    const int w = img.width();
+    for (int y = 0; y < h; ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(img.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            QRgb px = line[x];
+            int ir = 255 - qRed(px);
+            int ig = 255 - qGreen(px);
+            int ib = 255 - qBlue(px);
+            int gray = (ir * 77 + ig * 150 + ib * 29) >> 8;
+            int nr = std::max(20, std::min(220, int((gray * 72 + ir * 28) / 100.0 * 0.90 + 14)));
+            int ng = std::max(22, std::min(225, int((gray * 72 + ig * 28) / 100.0 * 0.93 + 16)));
+            int nb = std::max(26, std::min(235, int((gray * 72 + ib * 28) / 100.0 * 0.98 + 20)));
+            line[x] = qRgb(nr, ng, nb);
+        }
+    }
+    return img;
 }
 
 void RouteMapItem::onTileReply(QNetworkReply *reply)
 {
     QString key = reply->property("tileKey").toString();
     QString path = reply->property("tilePath").toString();
+    int style = reply->property("tileStyle").toInt();
     mTilePending.remove(key);
 
     if (reply->error() == QNetworkReply::NoError) {
         QByteArray data = reply->readAll();
-        QPixmap pix;
-        if (pix.loadFromData(data)) {
+        QImage img;
+        if (img.loadFromData(data)) {
+            if (style == 0) {
+                img = applyDarkMapFilter(img);
+            }
+            QPixmap pix = QPixmap::fromImage(img);
             mTileRetryAfter.remove(key);
             mTileCache.insert(key, pix);
             mTileOrder.append(key);
             if (mTileOrder.size() > 160) {
                 mTileCache.remove(mTileOrder.takeFirst());
             }
-            QFile f(path);
-            if (f.open(QIODevice::WriteOnly)) {
-                f.write(data);
-                f.close();
-            }
+            img.save(path, "PNG");
             update();
         }
     } else {
-        // Automatic fallback from HTTPS to HTTP if TLS fails on Android
-        if (mUseHttps && (reply->error() == QNetworkReply::SslHandshakeFailedError ||
-                          reply->error() == QNetworkReply::UnknownNetworkError ||
-                          reply->error() == QNetworkReply::ProtocolUnknownError)) {
-            mUseHttps = false;
-            mTileRetryAfter.clear();
-            update();
-        } else {
-            mTileRetryAfter.insert(key, QDateTime::currentMSecsSinceEpoch() + 8000);
-        }
+        mTileRetryAfter.insert(key, QDateTime::currentMSecsSinceEpoch() + 8000);
     }
     reply->deleteLater();
 }
