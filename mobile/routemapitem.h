@@ -47,6 +47,8 @@ class RouteMapItem : public QQuickPaintedItem
     Q_PROPERTY(int heatMode READ heatMode WRITE setHeatMode NOTIFY heatModeChanged)
     Q_PROPERTY(int mapStyle READ mapStyle WRITE setMapStyle NOTIFY mapStyleChanged)
     Q_PROPERTY(bool followGps READ followGps WRITE setFollowGps NOTIFY followGpsChanged)
+    Q_PROPERTY(bool autoRotate READ autoRotate WRITE setAutoRotate NOTIFY bearingChanged)
+    Q_PROPERTY(double bearingDeg READ bearingDeg NOTIFY bearingChanged)
     Q_PROPERTY(bool recording READ recording WRITE setRecording NOTIFY recordingChanged)
     Q_PROPERTY(bool hasGpsFix READ hasGpsFix NOTIFY gpsChanged)
     Q_PROPERTY(double gpsSpeedKmh READ gpsSpeedKmh NOTIFY gpsChanged)
@@ -80,6 +82,10 @@ public:
     bool followGps() const { return mFollowGps; }
     void setFollowGps(bool follow);
 
+    bool autoRotate() const { return mAutoRotate; }
+    void setAutoRotate(bool enabled);
+    double bearingDeg() const { return mBearingDeg; }
+
     bool recording() const { return mRecording; }
     void setRecording(bool rec);
 
@@ -110,12 +116,15 @@ public:
     Q_INVOKABLE void centerOnGps();
     Q_INVOKABLE void panBy(double dx, double dy);
     Q_INVOKABLE void zoomAt(double deltaZoom, double sx, double sy);
+    Q_INVOKABLE void rotateBy(double deltaDeg);
+    Q_INVOKABLE void resetNorth();
     Q_INVOKABLE bool loadCsvFile(QString filePath);
 
 signals:
     void heatModeChanged();
     void mapStyleChanged();
     void followGpsChanged();
+    void bearingChanged();
     void recordingChanged();
     void gpsChanged();
     void telemetryChanged();
@@ -131,6 +140,7 @@ private:
     static double tileXToLon(double tx, double zoom);
     static double tileYToLat(double ty, double zoom);
     static double haversineMeters(double lat1, double lon1, double lat2, double lon2);
+    static double bearingBetween(double lat1, double lon1, double lat2, double lon2);
     static QColor heatColor(double t);
 
     double metricNorm(const RouteTrackPoint &pt) const;
@@ -146,16 +156,17 @@ private:
     QVector<QString> mTileOrder;
     QHash<QString, bool> mTilePending;
     QHash<QString, qint64> mTileRetryAfter;
-    bool mUseHttps = true;
 
     QVector<RouteTrackPoint> mPoints;
 
     double mCenterLat = 50.4501;
     double mCenterLon = 30.5234;
-    double mZoom = 14.5;
+    double mZoom = 16.0;
+    double mBearingDeg = 0.0;
+    bool mAutoRotate = false;
 
     int mHeatMode = 0;   // 0=Speed, 1=Power, 2=I_bat, 3=Tmos, 4=Wh/km
-    int mMapStyle = 0;   // 0=Carto Dark @2x, 1=Carto Voyager Light @2x
+    int mMapStyle = 0;   // 0=OSM Mapnik (default), 1=Dark Charcoal, 2=Esri Satellite
     bool mFollowGps = true;
     bool mRecording = false;
 
@@ -163,8 +174,11 @@ private:
     double mGpsLat = 0.0;
     double mGpsLon = 0.0;
     double mGpsSpeedKmh = 0.0;
+    double mGpsHeadingDeg = 0.0;
+    bool mHasHeading = false;
     double mGpsAccM = 0.0;
     qint64 mLastGpsMs = 0;
+    qint64 mLastHighAccMs = 0;
 
     double mLiveBaseWh = -1.0;
     double mLastSampleSpeed = 0.0;
@@ -182,7 +196,7 @@ private:
     double mMaxPowerW = 0.0;
     double mMaxTempMos = 0.0;
     double mMinVoltage = 0.0;
-    QString mStatusMessage = QStringLiteral("Searching for satellites");
+    QString mStatusMessage = QStringLiteral("Поиск GPS...");
 
 #ifdef HAS_POS
     QGeoPositionInfoSource *mPosSource = nullptr;

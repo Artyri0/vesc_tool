@@ -30,13 +30,12 @@ Item {
     property string logFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/logs"
 
     // Native VESC Tool Material Dark palette
-    readonly property color vescPanel: "#E8262626"
-    readonly property color vescSurface: "#E81e1e1e"
+    readonly property color vescPanel: "#EB262626"
     readonly property color vescBorder: "#3A3A3A"
     readonly property color vescAccent: "#2a82da"
     readonly property color vescText: "#FFFFFF"
     readonly property color vescTextDim: "#B0B0B0"
-    readonly property color vescTextMuted: "#808080"
+    readonly property color vescTextMuted: "#888888"
     readonly property color vescRed: "#D32F2F"
     readonly property color vescGreen: "#4CAF50"
 
@@ -76,45 +75,59 @@ Item {
         }
     }
 
-    RouteMapItem {
-        id: routeMap
+    // Map canvas + gesture layer (explicit z: 1, strictly below UI overlays z: 10)
+    Item {
         anchors.fill: parent
-    }
+        z: 1
 
-    // Touch pan & pinch zoom
-    PinchArea {
-        id: mapPinch
-        anchors.fill: parent
-        property real prevScale: 1.0
-
-        onPinchStarted: prevScale = 1.0
-        onPinchUpdated: {
-            if (pinch.scale > 0.01 && prevScale > 0.01) {
-                var dz = Math.log(pinch.scale / prevScale) / Math.LN2
-                routeMap.zoomAt(dz, pinch.center.x, pinch.center.y)
-                prevScale = pinch.scale
-            }
-            routeMap.panBy(pinch.center.x - pinch.previousCenter.x,
-                           pinch.center.y - pinch.previousCenter.y)
+        RouteMapItem {
+            id: routeMap
+            anchors.fill: parent
         }
 
-        MouseArea {
+        PinchArea {
+            id: mapPinch
             anchors.fill: parent
-            preventStealing: true
-            property real lastX: 0
-            property real lastY: 0
-            property bool dragging: false
+            property real prevScale: 1.0
+            property real prevAngle: 0.0
 
-            onPressed: { lastX = mouse.x; lastY = mouse.y; dragging = true }
-            onPositionChanged: {
-                if (dragging) {
-                    routeMap.panBy(mouse.x - lastX, mouse.y - lastY)
-                    lastX = mouse.x
-                    lastY = mouse.y
-                }
+            onPinchStarted: {
+                prevScale = 1.0
+                prevAngle = pinch.angle
             }
-            onReleased: dragging = false
-            onWheel: routeMap.zoomAt(wheel.angleDelta.y > 0 ? 0.6 : -0.6, wheel.x, wheel.y)
+            onPinchUpdated: {
+                if (pinch.scale > 0.01 && prevScale > 0.01) {
+                    var dz = Math.log(pinch.scale / prevScale) / Math.LN2
+                    routeMap.zoomAt(dz, pinch.center.x, pinch.center.y)
+                    prevScale = pinch.scale
+                }
+                var dAng = pinch.angle - prevAngle
+                if (Math.abs(dAng) > 0.3 && Math.abs(dAng) < 45.0) {
+                    routeMap.rotateBy(dAng)
+                    prevAngle = pinch.angle
+                }
+                routeMap.panBy(pinch.center.x - pinch.previousCenter.x,
+                               pinch.center.y - pinch.previousCenter.y)
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                preventStealing: true
+                property real lastX: 0
+                property real lastY: 0
+                property bool dragging: false
+
+                onPressed: { lastX = mouse.x; lastY = mouse.y; dragging = true }
+                onPositionChanged: {
+                    if (dragging) {
+                        routeMap.panBy(mouse.x - lastX, mouse.y - lastY)
+                        lastX = mouse.x
+                        lastY = mouse.y
+                    }
+                }
+                onReleased: dragging = false
+                onWheel: routeMap.zoomAt(wheel.angleDelta.y > 0 ? 0.6 : -0.6, wheel.x, wheel.y)
+            }
         }
     }
 
@@ -125,7 +138,7 @@ Item {
         anchors.right: parent.right
         anchors.margins: 8
         spacing: 8
-        z: 5
+        z: 10
 
         Rectangle {
             Layout.fillWidth: true
@@ -182,7 +195,7 @@ Item {
                     Layout.fillHeight: true
                     Text {
                         anchors.centerIn: parent
-                        text: routeMap.mapStyle === 0 ? "Dark" : (routeMap.mapStyle === 1 ? "OSM" : "Sat")
+                        text: routeMap.mapStyle === 0 ? "OSM" : (routeMap.mapStyle === 1 ? "Dark" : "Sat")
                         color: vescText
                         font.pixelSize: 12
                     }
@@ -251,7 +264,7 @@ Item {
                                 color: routeMap.recording ? vescRed : (routeMap.hasGpsFix ? vescGreen : vescTextMuted)
                             }
                             Text {
-                                text: routeMap.hasGpsFix ? ("±" + Math.round(routeMap.gpsAccuracyM) + " m") : "No GPS fix"
+                                text: routeMap.hasGpsFix ? ("±" + Math.round(routeMap.gpsAccuracyM) + " м") : "Поиск GPS"
                                 color: vescTextMuted
                                 font.family: "monospace"
                                 font.pixelSize: 11
@@ -265,47 +278,80 @@ Item {
         }
     }
 
-    // Right map controls (native Material Dark 40x36 rounded-4 buttons, ASCII-safe labels)
+    // Right map controls: native clickable Buttons (z: 10, clear Russian/universal labels)
     ColumnLayout {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         anchors.rightMargin: 8
-        spacing: 6
-        z: 5
+        spacing: 4
+        z: 10
 
-        Repeater {
-            model: [
-                { lbl: "+", act: "in", sz: 18 },
-                { lbl: "-", act: "out", sz: 18 },
-                { lbl: "GPS", act: "gps", sz: 11 },
-                { lbl: "Fit", act: "fit", sz: 11 },
-                { lbl: "Clr", act: "clr", sz: 11 }
-            ]
-            Rectangle {
-                width: 40
-                height: 36
-                radius: 4
-                color: vescPanel
-                border.color: (modelData.act === "gps" && routeMap.followGps) ? vescAccent : vescBorder
-                border.width: (modelData.act === "gps" && routeMap.followGps) ? 2 : 1
-                Text {
-                    anchors.centerIn: parent
-                    text: modelData.lbl
-                    color: (modelData.act === "gps" && routeMap.followGps) ? vescAccent : vescText
-                    font.pixelSize: modelData.sz
-                    font.weight: Font.Medium
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: {
-                        if (modelData.act === "in") routeMap.zoomAt(1.0, routeMap.width * 0.5, routeMap.height * 0.5)
-                        else if (modelData.act === "out") routeMap.zoomAt(-1.0, routeMap.width * 0.5, routeMap.height * 0.5)
-                        else if (modelData.act === "gps") routeMap.centerOnGps()
-                        else if (modelData.act === "fit") routeMap.fitTrack()
-                        else if (modelData.act === "clr") routeMap.clearTrack()
-                    }
-                }
-            }
+        Button {
+            Layout.preferredWidth: 52
+            Layout.preferredHeight: 40
+            text: "+"
+            font.pixelSize: 18
+            padding: 0
+            Material.background: "#EB262626"
+            Material.foreground: "#FFFFFF"
+            onClicked: routeMap.zoomAt(1.0, routeMap.width * 0.5, routeMap.height * 0.5)
+        }
+
+        Button {
+            Layout.preferredWidth: 52
+            Layout.preferredHeight: 40
+            text: "-"
+            font.pixelSize: 18
+            padding: 0
+            Material.background: "#EB262626"
+            Material.foreground: "#FFFFFF"
+            onClicked: routeMap.zoomAt(-1.0, routeMap.width * 0.5, routeMap.height * 0.5)
+        }
+
+        Button {
+            Layout.preferredWidth: 52
+            Layout.preferredHeight: 40
+            text: "GPS"
+            font.pixelSize: 11
+            padding: 0
+            Material.background: routeMap.followGps ? vescAccent : "#EB262626"
+            Material.foreground: "#FFFFFF"
+            onClicked: routeMap.centerOnGps()
+        }
+
+        Button {
+            Layout.preferredWidth: 52
+            Layout.preferredHeight: 40
+            text: routeMap.autoRotate ? "Курс" : "N"
+            font.pixelSize: 11
+            padding: 0
+            Material.background: routeMap.autoRotate ? vescAccent : "#EB262626"
+            Material.foreground: "#FFFFFF"
+            onClicked: routeMap.resetNorth()
+        }
+
+        Button {
+            Layout.preferredWidth: 52
+            Layout.preferredHeight: 40
+            visible: routeMap.pointCount > 0
+            text: "Весь"
+            font.pixelSize: 11
+            padding: 0
+            Material.background: "#EB262626"
+            Material.foreground: "#FFFFFF"
+            onClicked: routeMap.fitTrack()
+        }
+
+        Button {
+            Layout.preferredWidth: 52
+            Layout.preferredHeight: 40
+            visible: routeMap.pointCount > 0
+            text: "Очист"
+            font.pixelSize: 10
+            padding: 0
+            Material.background: "#EB3A2222"
+            Material.foreground: "#FF8A80"
+            onClicked: routeMap.clearTrack()
         }
     }
 
@@ -320,7 +366,7 @@ Item {
         color: vescPanel
         border.color: vescBorder
         border.width: 1
-        z: 5
+        z: 10
 
         ColumnLayout {
             id: bottomCol
@@ -341,11 +387,10 @@ Item {
 
                 Row {
                     spacing: 0
-                    Rectangle { width: 18; height: 5; color: "#3B82F6" }
-                    Rectangle { width: 18; height: 5; color: "#06B6D4" }
-                    Rectangle { width: 18; height: 5; color: "#10B981" }
-                    Rectangle { width: 18; height: 5; color: "#F59E0B" }
-                    Rectangle { width: 18; height: 5; color: "#EF4444" }
+                    Rectangle { width: 22; height: 5; color: "#2196F3" }
+                    Rectangle { width: 22; height: 5; color: "#4CAF50" }
+                    Rectangle { width: 22; height: 5; color: "#FFC107" }
+                    Rectangle { width: 22; height: 5; color: "#F44336" }
                 }
 
                 Text {
@@ -372,19 +417,19 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 0
-                    Text { text: "Distance"; color: vescTextMuted; font.pixelSize: 11 }
+                    Text { text: "Дист."; color: vescTextMuted; font.pixelSize: 11 }
                     Text { text: routeMap.distanceKm.toFixed(2) + " km"; color: vescText; font.family: "monospace"; font.pixelSize: 13 }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 0
-                    Text { text: "Economy"; color: vescTextMuted; font.pixelSize: 11 }
+                    Text { text: "Расход"; color: vescTextMuted; font.pixelSize: 11 }
                     Text { text: routeMap.avgWhPerKm.toFixed(1) + " Wh/km"; color: vescText; font.family: "monospace"; font.pixelSize: 13 }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 0
-                    Text { text: "Peak"; color: vescTextMuted; font.pixelSize: 11 }
+                    Text { text: "Макс"; color: vescTextMuted; font.pixelSize: 11 }
                     Text { text: routeMap.maxSpeedKmh.toFixed(1) + " km/h"; color: vescText; font.family: "monospace"; font.pixelSize: 13 }
                 }
                 ColumnLayout {
@@ -401,7 +446,7 @@ Item {
 
                 Button {
                     Layout.fillWidth: true
-                    text: routeMap.recording ? "Stop Rec" : "Record Route"
+                    text: routeMap.recording ? "Стоп запись" : "Запись"
                     highlighted: true
                     Material.background: routeMap.recording ? vescRed : vescAccent
                     Material.foreground: "#FFFFFF"
@@ -422,7 +467,7 @@ Item {
                                 if (!VescIf.useWakeLock()) {
                                     VescIf.setWakeLock(false)
                                 }
-                                VescIf.emitStatusMessage("Route and CSV saved", true)
+                                VescIf.emitStatusMessage("Маршрут и CSV сохранены", true)
                             }
                         }
                     }
@@ -430,7 +475,7 @@ Item {
 
                 Button {
                     Layout.fillWidth: true
-                    text: "Open CSV"
+                    text: "Открыть CSV"
                     Material.background: "#383838"
                     Material.foreground: "#FFFFFF"
                     onClicked: {
