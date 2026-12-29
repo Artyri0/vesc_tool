@@ -116,19 +116,20 @@ jobs:
           '
           sed -i 's/androidTargetSdkVersion=.*/androidTargetSdkVersion=31/' android/gradle.properties 2>/dev/null || true
           SSL_DIR="$RUNNER_TEMP/android_openssl/ssl_1.1/arm64-v8a"
+          echo "android: ANDROID_EXTRA_LIBS += $SSL_DIR/libcrypto_1_1.so $SSL_DIR/libssl_1_1.so" >> vesc_tool.pro
           rm -rf build_out && mkdir -p build_out && cd build_out
           qmake "$GITHUB_WORKSPACE/vesc_tool.pro" -spec android-clang \
             "CONFIG+=release" \
             "CONFIG+=build_mobile" \
-            "ANDROID_ABIS=arm64-v8a" \
-            "ANDROID_EXTRA_LIBS+=$SSL_DIR/libcrypto_1_1.so" \
-            "ANDROID_EXTRA_LIBS+=$SSL_DIR/libssl_1_1.so"
+            "ANDROID_ABIS=arm64-v8a"
           make -j$(nproc)
           make install INSTALL_ROOT="$PWD/android-build"
+          mkdir -p "$PWD/android-build/libs/arm64-v8a"
+          cp "$SSL_DIR/libcrypto_1_1.so" "$SSL_DIR/libssl_1_1.so" "$PWD/android-build/libs/arm64-v8a/"
           androiddeployqt --input android-vesc_tool-deployment-settings.json --output "$PWD/android-build" --android-platform android-30 --jdk "$JAVA_HOME" --gradle
           mkdir -p "$GITHUB_WORKSPACE/release_apk"
-          cp build_out/android-build/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/release_apk/VESC_Tool_OpenMi_3.01_arm64.apk" 2>/dev/null || \
           cp android-build/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/release_apk/VESC_Tool_OpenMi_3.01_arm64.apk"
+          unzip -l "$GITHUB_WORKSPACE/release_apk/VESC_Tool_OpenMi_3.01_arm64.apk" | grep -E "libssl|libcrypto"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

@@ -9,7 +9,7 @@
     (at your option) any later version.
 */
 
-import QtQuick 2.12
+import QtQuick 2.10
 import QtQuick.Controls 2.10
 import QtQuick.Layouts 1.3
 import Qt.labs.platform 1.1
@@ -27,6 +27,17 @@ Item {
     property double lastSpeedKmh: 0
     property double lastTachoM: 0
     property string logFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/logs"
+
+    // Graphite neutral ramp (unslop: quiet chrome, heatmap carries color)
+    readonly property color bgSurface: "#EB13161B"
+    readonly property color bgRaised: "#FF1C2028"
+    readonly property color hairline: "#1EFFFFFF"
+    readonly property color inkPrimary: "#F3F4F6"
+    readonly property color inkSecondary: "#9CA3AF"
+    readonly property color inkMuted: "#6B7280"
+    readonly property color accent: "#3B82F6"
+    readonly property color recRed: "#DC2626"
+    readonly property color fixGreen: "#10B981"
 
     QSettings.Settings {
         property alias path_rt_log: mapPage.logFolder
@@ -75,14 +86,10 @@ Item {
         anchors.fill: parent
         property real prevScale: 1.0
 
-        onPinchStarted: {
-            prevScale = 1.0
-        }
-
+        onPinchStarted: prevScale = 1.0
         onPinchUpdated: {
             if (pinch.scale > 0.01 && prevScale > 0.01) {
-                var ratio = pinch.scale / prevScale
-                var dz = Math.log(ratio) / Math.LN2
+                var dz = Math.log(pinch.scale / prevScale) / Math.LN2
                 routeMap.zoomAt(dz, pinch.center.x, pinch.center.y)
                 prevScale = pinch.scale
             }
@@ -96,11 +103,7 @@ Item {
             property real lastY: 0
             property bool dragging: false
 
-            onPressed: {
-                lastX = mouse.x
-                lastY = mouse.y
-                dragging = true
-            }
+            onPressed: { lastX = mouse.x; lastY = mouse.y; dragging = true }
             onPositionChanged: {
                 if (dragging) {
                     routeMap.panBy(mouse.x - lastX, mouse.y - lastY)
@@ -108,31 +111,27 @@ Item {
                     lastY = mouse.y
                 }
             }
-            onReleased: {
-                dragging = false
-            }
-            onWheel: {
-                var dz = wheel.angleDelta.y > 0 ? 0.6 : -0.6
-                routeMap.zoomAt(dz, wheel.x, wheel.y)
-            }
+            onReleased: dragging = false
+            onWheel: routeMap.zoomAt(wheel.angleDelta.y > 0 ? 0.6 : -0.6, wheel.x, wheel.y)
         }
     }
 
-    // Top overlay: heatmap metric selector + legend
+    // Top bar: metric selector + live GPS satellite speed instrument
     ColumnLayout {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.margins: 8
-        spacing: 6
+        anchors.margins: 12
+        spacing: 8
         z: 5
 
+        // Metric selector strip (4px grid, nested radius 12 -> 8)
         Rectangle {
             Layout.fillWidth: true
             height: 40
-            radius: 10
-            color: "#CC181C22"
-            border.color: "#44FFFFFF"
+            radius: 12
+            color: bgSurface
+            border.color: hairline
             border.width: 1
 
             RowLayout {
@@ -141,18 +140,20 @@ Item {
                 spacing: 4
 
                 Repeater {
-                    model: ["km/h", "W", "A", "°C", "Wh/km"]
+                    model: ["Speed", "Power", "Current", "Tmos", "Wh/km"]
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        radius: 7
-                        color: routeMap.heatMode === index ? "#2a82da" : "#22FFFFFF"
+                        radius: 8
+                        color: routeMap.heatMode === index ? bgRaised : "transparent"
+                        border.color: routeMap.heatMode === index ? "#33FFFFFF" : "transparent"
+                        border.width: 1
                         Text {
                             anchors.centerIn: parent
                             text: modelData
-                            color: "white"
+                            color: routeMap.heatMode === index ? inkPrimary : inkSecondary
                             font.pixelSize: 12
-                            font.bold: routeMap.heatMode === index
+                            font.weight: routeMap.heatMode === index ? Font.Medium : Font.Normal
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -162,16 +163,18 @@ Item {
                 }
 
                 Rectangle {
-                    Layout.preferredWidth: 46
+                    Layout.preferredWidth: 48
                     Layout.fillHeight: true
-                    radius: 7
-                    color: "#33FFFFFF"
+                    radius: 8
+                    color: "transparent"
+                    border.color: hairline
+                    border.width: 1
                     Text {
                         anchors.centerIn: parent
-                        text: routeMap.mapStyle === 0 ? "Dark" : "OSM"
-                        color: "#E0E0E0"
+                        text: routeMap.mapStyle === 0 ? "Dark" : "Light"
+                        color: inkSecondary
                         font.pixelSize: 11
-                        font.bold: true
+                        font.weight: Font.Medium
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -181,64 +184,90 @@ Item {
             }
         }
 
-        // Colorbar legend + status
-        Rectangle {
+        // Compact satellite speed readout + live status
+        RowLayout {
             Layout.fillWidth: true
-            height: 26
-            radius: 8
-            color: "#BB181C22"
+            spacing: 8
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                spacing: 6
+            Rectangle {
+                height: 52
+                implicitWidth: gpsSpeedRow.implicitWidth + 24
+                radius: 12
+                color: bgSurface
+                border.color: hairline
+                border.width: 1
 
-                Text {
-                    text: routeMap.legendMin
-                    color: "#90CAF9"
-                    font.pixelSize: 11
-                    font.bold: true
-                }
+                RowLayout {
+                    id: gpsSpeedRow
+                    anchors.centerIn: parent
+                    spacing: 12
 
-                Rectangle {
-                    Layout.preferredWidth: 110
-                    height: 8
-                    radius: 4
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.00; color: "#2979FF" }
-                        GradientStop { position: 0.25; color: "#00E5FF" }
-                        GradientStop { position: 0.50; color: "#00E676" }
-                        GradientStop { position: 0.75; color: "#FFD600" }
-                        GradientStop { position: 1.00; color: "#FF3D00" }
+                    RowLayout {
+                        spacing: 4
+                        Text {
+                            text: routeMap.gpsSpeedKmh.toFixed(1)
+                            color: inkPrimary
+                            font.family: "monospace"
+                            font.pixelSize: 22
+                            font.weight: Font.DemiBold
+                        }
+                        ColumnLayout {
+                            spacing: 0
+                            Text {
+                                text: "km/h"
+                                color: inkSecondary
+                                font.pixelSize: 11
+                            }
+                            Text {
+                                text: "GPS"
+                                color: inkMuted
+                                font.pixelSize: 10
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 1
+                        height: 28
+                        color: hairline
+                    }
+
+                    ColumnLayout {
+                        spacing: 0
+                        Text {
+                            text: "ESC " + routeMap.escSpeedKmh.toFixed(1)
+                            color: inkSecondary
+                            font.family: "monospace"
+                            font.pixelSize: 12
+                        }
+                        RowLayout {
+                            spacing: 6
+                            Rectangle {
+                                width: 6
+                                height: 6
+                                radius: 3
+                                color: routeMap.recording ? recRed : (routeMap.hasGpsFix ? fixGreen : inkMuted)
+                            }
+                            Text {
+                                text: routeMap.hasGpsFix ? ("±" + Math.round(routeMap.gpsAccuracyM) + " m") : "No fix"
+                                color: inkMuted
+                                font.family: "monospace"
+                                font.pixelSize: 11
+                            }
+                        }
                     }
                 }
-
-                Text {
-                    text: routeMap.legendMax + " " + routeMap.legendUnit
-                    color: "#FF8A65"
-                    font.pixelSize: 11
-                    font.bold: true
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: routeMap.statusMessage
-                    color: "#B0BEC5"
-                    font.pixelSize: 11
-                    elide: Text.ElideRight
-                    horizontalAlignment: Text.AlignRight
-                }
             }
+
+            Item { Layout.fillWidth: true }
         }
     }
 
-    // Right floating map controls
+    // Right map controls (quiet 40x40 rounded-10 buttons on 4px grid)
     ColumnLayout {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        anchors.rightMargin: 10
+        anchors.rightMargin: 12
         spacing: 8
         z: 5
 
@@ -251,18 +280,18 @@ Item {
                 { lbl: "✕", act: "clr" }
             ]
             Rectangle {
-                width: 42
-                height: 42
-                radius: 21
-                color: (modelData.act === "gps" && routeMap.followGps) ? "#DD2a82da" : "#CC181C22"
-                border.color: "#55FFFFFF"
+                width: 40
+                height: 40
+                radius: 10
+                color: (modelData.act === "gps" && routeMap.followGps) ? bgRaised : bgSurface
+                border.color: (modelData.act === "gps" && routeMap.followGps) ? accent : hairline
                 border.width: 1
                 Text {
                     anchors.centerIn: parent
                     text: modelData.lbl
-                    color: "white"
-                    font.pixelSize: 18
-                    font.bold: true
+                    color: (modelData.act === "gps" && routeMap.followGps) ? accent : inkPrimary
+                    font.pixelSize: 17
+                    font.weight: Font.Medium
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -278,98 +307,164 @@ Item {
         }
     }
 
-    // Bottom floating stats & action panel
+    // Bottom instrument dock (12px outer margin, 12px padding, 8px spacing, nested 12->8 radii)
     Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.margins: 8
-        height: bottomCol.implicitHeight + 16
+        anchors.margins: 12
+        height: bottomCol.implicitHeight + 24
         radius: 12
-        color: "#DD181C22"
-        border.color: "#44FFFFFF"
+        color: bgSurface
+        border.color: hairline
         border.width: 1
         z: 5
 
         ColumnLayout {
             id: bottomCol
             anchors.fill: parent
-            anchors.margins: 8
-            spacing: 8
+            anchors.margins: 12
+            spacing: 12
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 4
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 0
-                    Text { text: "DIST"; color: "#90A4AE"; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
-                    Text { text: routeMap.distanceKm.toFixed(2) + " km"; color: "white"; font.pixelSize: 13; font.bold: true; Layout.alignment: Qt.AlignHCenter }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 0
-                    Text { text: "AVG"; color: "#90A4AE"; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
-                    Text { text: routeMap.avgWhPerKm.toFixed(1) + " Wh/km"; color: "#00E676"; font.pixelSize: 13; font.bold: true; Layout.alignment: Qt.AlignHCenter }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 0
-                    Text { text: "MAX"; color: "#90A4AE"; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
-                    Text { text: routeMap.maxSpeedKmh.toFixed(1) + " km/h"; color: "#FFD600"; font.pixelSize: 13; font.bold: true; Layout.alignment: Qt.AlignHCenter }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 0
-                    Text { text: "TMOS"; color: "#90A4AE"; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
-                    Text { text: routeMap.maxTempMos.toFixed(0) + " °C"; color: "#FF8A65"; font.pixelSize: 13; font.bold: true; Layout.alignment: Qt.AlignHCenter }
-                }
-            }
-
+            // Heatmap scale bar + quiet status
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
 
-                Button {
+                Text {
+                    text: routeMap.legendMin
+                    color: inkSecondary
+                    font.family: "monospace"
+                    font.pixelSize: 11
+                }
+
+                // 5-stop discrete-smooth scale (QtQuick 2.10 safe, zero Gradient.Horizontal crash)
+                Row {
+                    spacing: 0
+                    Rectangle { width: 20; height: 6; radius: 3; color: "#3B82F6" }
+                    Rectangle { width: 20; height: 6; color: "#06B6D4" }
+                    Rectangle { width: 20; height: 6; color: "#10B981" }
+                    Rectangle { width: 20; height: 6; color: "#F59E0B" }
+                    Rectangle { width: 20; height: 6; radius: 3; color: "#EF4444" }
+                }
+
+                Text {
+                    text: routeMap.legendMax + " " + routeMap.legendUnit
+                    color: inkSecondary
+                    font.family: "monospace"
+                    font.pixelSize: 11
+                }
+
+                Text {
                     Layout.fillWidth: true
-                    text: routeMap.recording ? "Stop Rec" : "Record Route"
-                    highlighted: routeMap.recording
-                    onClicked: {
-                        if (!routeMap.recording) {
-                            if (VescIf.isPortConnected() && !VescIf.isRtLogOpen()) {
-                                if (VescIf.openRtLogFile(mapPage.logFolder)) {
-                                    Utility.startGnssForegroundService()
-                                    VescIf.setWakeLock(true)
+                    text: routeMap.statusMessage
+                    color: inkMuted
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                    horizontalAlignment: Text.AlignRight
+                }
+            }
+
+            // 4 aligned tabular telemetry stats (sentence case, quiet labels)
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "Distance"; color: inkMuted; font.pixelSize: 11 }
+                    Text { text: routeMap.distanceKm.toFixed(2) + " km"; color: inkPrimary; font.family: "monospace"; font.pixelSize: 14; font.weight: Font.Medium }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "Economy"; color: inkMuted; font.pixelSize: 11 }
+                    Text { text: routeMap.avgWhPerKm.toFixed(1) + " Wh/km"; color: inkPrimary; font.family: "monospace"; font.pixelSize: 14; font.weight: Font.Medium }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "Peak"; color: inkMuted; font.pixelSize: 11 }
+                    Text { text: routeMap.maxSpeedKmh.toFixed(1) + " km/h"; color: inkPrimary; font.family: "monospace"; font.pixelSize: 14; font.weight: Font.Medium }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "MOSFET"; color: inkMuted; font.pixelSize: 11 }
+                    Text { text: routeMap.maxTempMos.toFixed(0) + " °C"; color: inkPrimary; font.family: "monospace"; font.pixelSize: 14; font.weight: Font.Medium }
+                }
+            }
+
+            // One primary action (off-white or recording red) + one quiet secondary action
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 40
+                    radius: 8
+                    color: routeMap.recording ? recRed : inkPrimary
+                    Text {
+                        anchors.centerIn: parent
+                        text: routeMap.recording ? "Stop recording" : "Record route"
+                        color: routeMap.recording ? inkPrimary : "#111317"
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (!routeMap.recording) {
+                                if (VescIf.isPortConnected() && !VescIf.isRtLogOpen()) {
+                                    if (VescIf.openRtLogFile(mapPage.logFolder)) {
+                                        Utility.startGnssForegroundService()
+                                        VescIf.setWakeLock(true)
+                                    }
                                 }
-                            }
-                            routeMap.recording = true
-                        } else {
-                            routeMap.recording = false
-                            if (VescIf.isRtLogOpen()) {
-                                VescIf.closeRtLogFile()
-                                Utility.stopGnssForegroundService()
-                                if (!VescIf.useWakeLock()) {
-                                    VescIf.setWakeLock(false)
+                                routeMap.recording = true
+                            } else {
+                                routeMap.recording = false
+                                if (VescIf.isRtLogOpen()) {
+                                    VescIf.closeRtLogFile()
+                                    Utility.stopGnssForegroundService()
+                                    if (!VescIf.useWakeLock()) {
+                                        VescIf.setWakeLock(false)
+                                    }
+                                    VescIf.emitStatusMessage("Route and CSV saved", true)
                                 }
-                                VescIf.emitStatusMessage("Route & CSV Saved", true)
                             }
                         }
                     }
                 }
 
-                Button {
+                Rectangle {
                     Layout.fillWidth: true
-                    text: "Open CSV"
-                    onClicked: {
-                        if (Utility.requestFilePermission()) {
-                            csvPicker.folder = mapPage.logFolder
-                            csvPicker.visible = true
-                            csvPicker.enabled = true
-                        } else {
-                            VescIf.emitMessageDialog("File Permissions",
-                                                     "Unable to request file system permission.",
-                                                     false, false)
+                    height: 40
+                    radius: 8
+                    color: bgRaised
+                    border.color: hairline
+                    border.width: 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Open CSV"
+                        color: inkPrimary
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (Utility.requestFilePermission()) {
+                                csvPicker.folder = mapPage.logFolder
+                                csvPicker.visible = true
+                                csvPicker.enabled = true
+                            } else {
+                                VescIf.emitMessageDialog("File Permissions",
+                                                         "Unable to request file system permission.",
+                                                         false, false)
+                            }
                         }
                     }
                 }

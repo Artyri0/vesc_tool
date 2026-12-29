@@ -31,6 +31,7 @@ struct RouteTrackPoint {
     double lat = 0.0;
     double lon = 0.0;
     double speedKmh = 0.0;
+    double gpsSpeedKmh = 0.0;
     double powerW = 0.0;
     double currentIn = 0.0;
     double tempMos = 0.0;
@@ -48,6 +49,9 @@ class RouteMapItem : public QQuickPaintedItem
     Q_PROPERTY(bool followGps READ followGps WRITE setFollowGps NOTIFY followGpsChanged)
     Q_PROPERTY(bool recording READ recording WRITE setRecording NOTIFY recordingChanged)
     Q_PROPERTY(bool hasGpsFix READ hasGpsFix NOTIFY gpsChanged)
+    Q_PROPERTY(double gpsSpeedKmh READ gpsSpeedKmh NOTIFY gpsChanged)
+    Q_PROPERTY(double escSpeedKmh READ escSpeedKmh NOTIFY telemetryChanged)
+    Q_PROPERTY(double gpsAccuracyM READ gpsAccuracyM NOTIFY gpsChanged)
     Q_PROPERTY(int pointCount READ pointCount NOTIFY trackStatsChanged)
     Q_PROPERTY(double distanceKm READ distanceKm NOTIFY trackStatsChanged)
     Q_PROPERTY(double energyWh READ energyWh NOTIFY trackStatsChanged)
@@ -80,6 +84,10 @@ public:
     void setRecording(bool rec);
 
     bool hasGpsFix() const { return mHasGpsFix; }
+    double gpsSpeedKmh() const { return mGpsSpeedKmh; }
+    double escSpeedKmh() const { return mLastSampleSpeed; }
+    double gpsAccuracyM() const { return mGpsAccM; }
+
     int pointCount() const { return mPoints.size(); }
     double distanceKm() const { return mDistanceKm; }
     double energyWh() const { return mEnergyWh; }
@@ -110,6 +118,7 @@ signals:
     void followGpsChanged();
     void recordingChanged();
     void gpsChanged();
+    void telemetryChanged();
     void trackStatsChanged();
     void statusMessageChanged();
 
@@ -124,7 +133,6 @@ private:
     static double haversineMeters(double lat1, double lon1, double lat2, double lon2);
     static QColor heatColor(double t);
 
-    double metricValue(const RouteTrackPoint &pt) const;
     double metricNorm(const RouteTrackPoint &pt) const;
     QString tileKey(int style, int z, int x, int y) const;
     QString tileCachePath(int style, int z, int x, int y) const;
@@ -137,15 +145,17 @@ private:
     QHash<QString, QPixmap> mTileCache;
     QVector<QString> mTileOrder;
     QHash<QString, bool> mTilePending;
+    QHash<QString, qint64> mTileRetryAfter;
+    bool mUseHttps = true;
 
     QVector<RouteTrackPoint> mPoints;
 
     double mCenterLat = 50.4501;
     double mCenterLon = 30.5234;
-    double mZoom = 14.0;
+    double mZoom = 14.5;
 
     int mHeatMode = 0;   // 0=Speed, 1=Power, 2=I_bat, 3=Tmos, 4=Wh/km
-    int mMapStyle = 0;   // 0=Carto Dark, 1=OSM Light
+    int mMapStyle = 0;   // 0=Carto Dark @2x, 1=Carto Voyager Light @2x
     bool mFollowGps = true;
     bool mRecording = false;
 
@@ -153,11 +163,10 @@ private:
     double mGpsLat = 0.0;
     double mGpsLon = 0.0;
     double mGpsSpeedKmh = 0.0;
-    double mGpsAccM = 999.0;
-    QDateTime mGpsTime;
+    double mGpsAccM = 0.0;
+    qint64 mLastGpsMs = 0;
 
     double mLiveBaseWh = -1.0;
-    double mLiveBaseTacho = -1.0;
     double mLastSampleSpeed = 0.0;
     double mLastSampleVIn = 0.0;
     double mLastSampleIIn = 0.0;
@@ -173,7 +182,7 @@ private:
     double mMaxPowerW = 0.0;
     double mMaxTempMos = 0.0;
     double mMinVoltage = 0.0;
-    QString mStatusMessage = QStringLiteral("Waiting for GPS...");
+    QString mStatusMessage = QStringLiteral("Searching for satellites");
 
 #ifdef HAS_POS
     QGeoPositionInfoSource *mPosSource = nullptr;

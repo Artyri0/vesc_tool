@@ -15,6 +15,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QNetworkRequest>
+#include <QSslSocket>
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QUrl>
@@ -35,7 +36,8 @@ RouteMapItem::RouteMapItem(QQuickItem *parent)
     setAntialiasing(true);
     setOpaquePainting(true);
 
-    mCacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/openmi_map_tiles";
+    mUseHttps = QSslSocket::supportsSsl();
+    mCacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/openmi_map_tiles_v2";
     QDir().mkpath(mCacheDir);
 
     connect(&mNet, &QNetworkAccessManager::finished, this, &RouteMapItem::onTileReply);
@@ -89,11 +91,11 @@ QColor RouteMapItem::heatColor(double t)
     t = clampDouble(t, 0.0, 1.0);
     struct Stop { double p; int r; int g; int b; };
     static const Stop stops[5] = {
-        { 0.00,  41, 121, 255 }, // Blue
-        { 0.25,   0, 229, 255 }, // Cyan
-        { 0.50,   0, 230, 118 }, // Green
-        { 0.75, 255, 214,   0 }, // Yellow
-        { 1.00, 255,  61,   0 }  // Red-Orange
+        { 0.00,  59, 130, 246 }, // Blue
+        { 0.25,   6, 182, 212 }, // Cyan
+        { 0.50,  16, 185, 129 }, // Emerald
+        { 0.75, 245, 158,  11 }, // Amber
+        { 1.00, 239,  68,  68 }  // Red
     };
 
     for (int i = 0; i < 4; ++i) {
@@ -105,19 +107,7 @@ QColor RouteMapItem::heatColor(double t)
             return QColor(r, g, b);
         }
     }
-    return QColor(255, 61, 0);
-}
-
-double RouteMapItem::metricValue(const RouteTrackPoint &pt) const
-{
-    switch (mHeatMode) {
-    case 0: return pt.speedKmh;
-    case 1: return pt.powerW;
-    case 2: return pt.currentIn;
-    case 3: return pt.tempMos;
-    case 4: return pt.whPerKm;
-    default: return pt.speedKmh;
-    }
+    return QColor(239, 68, 68);
 }
 
 double RouteMapItem::metricNorm(const RouteTrackPoint &pt) const
@@ -207,11 +197,10 @@ void RouteMapItem::setRecording(bool rec)
         mRecording = rec;
         if (mRecording) {
             mLiveBaseWh = -1.0;
-            mLiveBaseTacho = -1.0;
             startGps(true);
-            setStatus(QStringLiteral("Recording route..."));
+            setStatus(QStringLiteral("Recording route"));
         } else {
-            setStatus(QStringLiteral("Recording stopped (%1 pts)").arg(mPoints.size()));
+            setStatus(QStringLiteral("Saved %1 pts").arg(mPoints.size()));
         }
         emit recordingChanged();
         update();
@@ -233,6 +222,8 @@ void RouteMapItem::startGps(bool enable)
         if (!mPosSource) {
             mPosSource = QGeoPositionInfoSource::createDefaultSource(this);
             if (mPosSource) {
+                // Prefer high-accuracy satellite GNSS, fall back to all methods
+                mPosSource->setPreferredPositioningMethods(QGeoPositionInfoSource::SatellitePositioningMethods);
                 connect(mPosSource, &QGeoPositionInfoSource::positionUpdated,
                         this, [this](const QGeoPositionInfo &info) {
                     if (!info.isValid() || !info.coordinate().isValid()) {
@@ -243,44 +234,78 @@ void RouteMapItem::startGps(bool enable)
                     if (std::abs(lat) < 0.0001 && std::abs(lon) < 0.0001) {
                         return;
                     }
+
                     double acc = 999.0;
                     if (info.hasAttribute(QGeoPositionInfo::HorizontalAccuracy)) {
                         acc = info.attribute(QGeoPositionInfo::HorizontalAccuracy);
                     }
-                    double gSpd = 0.0;
+
+                    qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+                    double rawSpdKmh = -1.0;
                     if (info.hasAttribute(QGeoPositionInfo::GroundSpeed)) {
-                        gSpd = info.attribute(QGeoPositionInfo::GroundSpeed) * 3.6;
+                        double gs = info.attribute(QGeoPositionInfo::GroundSpeed);
+                        if (!std::isnan(gs) && gs >= 0.0 && gs < 55.0) {
+                            rawSpdKmh = gs * 3.6;
+                        }
+                    }
+
+                    // Fallback speed from displacement if GroundSpeed attribute unavailable
+                    if (rawSpdKmh < 0.0 && mHasGpsFix && mLastGpsMs > 0) {
+                        double dtSec = (nowMs - mLastGpsMs) / 1000.0;
+                        if (dtSec >= 0.2 && dtSec <= 5.0) {
+                            double dM = haversineMeters(mGpsLat, mGpsLon, lat, lon);
+                            if (dM > std::max(1.2, acc * 0.25)) {
+                                rawSpdKmh = (dM / dtSec) * 3.6;
+                            } else {
+                                rawSpdKmh = 0.0;
+                            }
+                        }
+                    }
+
+                    if (rawSpdKmh >= 0.0) {
+                        if (rawSpdKmh < 0.8) {
+                            mGpsSpeedKmh = 0.0;
+                        } else if (!mHasGpsFix || mGpsSpeedKmh < 0.5) {
+                            mGpsSpeedKmh = rawSpdKmh;
+                        } else {
+                            // Light EMA to kill single-frame GNSS jitter while keeping instant response
+                            mGpsSpeedKmh = 0.55 * rawSpdKmh + 0.45 * mGpsSpeedKmh;
+                        }
                     }
 
                     bool firstFix = !mHasGpsFix;
                     mHasGpsFix = true;
                     mGpsLat = lat;
                     mGpsLon = lon;
-                    mGpsAccM = acc;
-                    mGpsSpeedKmh = std::max(0.0, gSpd);
-                    mGpsTime = QDateTime::currentDateTimeUtc();
+                    mGpsAccM = (acc < 900.0) ? acc : 0.0;
+                    mLastGpsMs = nowMs;
                     emit gpsChanged();
 
                     if (firstFix || mFollowGps) {
                         mCenterLat = lat;
                         mCenterLon = lon;
-                        if (firstFix && mZoom < 15.0) {
-                            mZoom = 16.0;
+                        if (firstFix && mZoom < 16.0) {
+                            mZoom = 16.5;
                         }
                     }
 
-                    if (mRecording && acc <= 45.0) {
+                    // High-precision point filtering: <= 25 m ideal, <= 45 m if first point
+                    double maxAcc = mPoints.isEmpty() ? 45.0 : 25.0;
+                    if (mRecording && acc <= maxAcc) {
                         bool accept = mPoints.isEmpty();
                         double segDist = 0.0;
                         if (!accept) {
                             segDist = haversineMeters(mPoints.last().lat, mPoints.last().lon, lat, lon);
-                            accept = (segDist >= 3.0);
+                            // High precision: 1.5 m step (or 2.5 m when moving fast)
+                            double minStep = (mGpsSpeedKmh > 18.0) ? 2.2 : 1.5;
+                            accept = (segDist >= minStep);
                         }
                         if (accept) {
                             RouteTrackPoint pt;
                             pt.lat = lat;
                             pt.lon = lon;
-                            pt.speedKmh = mHasLiveTelemetry ? mLastSampleSpeed : mGpsSpeedKmh;
+                            pt.gpsSpeedKmh = mGpsSpeedKmh;
+                            pt.speedKmh = (mGpsSpeedKmh > 0.5) ? mGpsSpeedKmh : (mHasLiveTelemetry ? mLastSampleSpeed : 0.0);
                             pt.vIn = mHasLiveTelemetry ? mLastSampleVIn : 0.0;
                             pt.currentIn = mHasLiveTelemetry ? mLastSampleIIn : 0.0;
                             pt.powerW = std::max(0.0, pt.vIn * pt.currentIn);
@@ -289,13 +314,13 @@ void RouteMapItem::startGps(bool enable)
                                 if (mLiveBaseWh < 0.0) mLiveBaseWh = mLastSampleWh;
                                 pt.whUsed = std::max(0.0, mLastSampleWh - mLiveBaseWh);
                             }
-                            pt.distM = mPoints.isEmpty() ? 0.0 : (mPoints.last().distM + segDist);
+                            pt.distM = mPoints.isEmpty() ? 0.0 : (mPoints.last().distM + (segDist < 500.0 ? segDist : 0.0));
 
-                            // Sliding window Wh/km over ~60 m
+                            // Tight 45 m sliding window for responsive hill/sprint Wh/km
                             pt.whPerKm = 0.0;
                             for (int k = mPoints.size() - 1; k >= 0; --k) {
                                 double dM = pt.distM - mPoints[k].distM;
-                                if (dM >= 60.0) {
+                                if (dM >= 45.0) {
                                     double dWh = pt.whUsed - mPoints[k].whUsed;
                                     pt.whPerKm = clampDouble(dWh / (dM / 1000.0), 0.0, 60.0);
                                     break;
@@ -308,15 +333,17 @@ void RouteMapItem::startGps(bool enable)
                     }
 
                     if (!mRecording && mPoints.isEmpty()) {
-                        setStatus(QStringLiteral("GPS fix (±%1 m)").arg(int(acc)));
+                        setStatus(QStringLiteral("GNSS ±%1 m").arg(int(std::round(mGpsAccM))));
                     }
                     update();
                 });
-                mPosSource->setUpdateInterval(1000);
+
+                // Request fastest GNSS updates (250 ms; Android delivers max supported 1–5 Hz)
+                mPosSource->setUpdateInterval(250);
                 mPosSource->startUpdates();
-                setStatus(QStringLiteral("Searching GPS..."));
+                setStatus(QStringLiteral("Searching for satellites"));
             } else {
-                setStatus(QStringLiteral("GPS unavailable"));
+                setStatus(QStringLiteral("GNSS unavailable"));
             }
         } else {
             mPosSource->startUpdates();
@@ -328,7 +355,7 @@ void RouteMapItem::startGps(bool enable)
     }
 #else
     Q_UNUSED(enable)
-    setStatus(QStringLiteral("Positioning disabled in build"));
+    setStatus(QStringLiteral("Positioning disabled"));
 #endif
 }
 
@@ -342,15 +369,16 @@ void RouteMapItem::addLiveTelemetry(double speedKmh, double vIn, double currentI
     mLastSampleWh = whUsed;
     mLastSampleTacho = tachoMeters;
     mHasLiveTelemetry = true;
+    emit telemetryChanged();
 }
 
 void RouteMapItem::clearTrack()
 {
     mPoints.clear();
     mLiveBaseWh = -1.0;
-    mLiveBaseTacho = -1.0;
     recomputeStats();
-    setStatus(mHasGpsFix ? QStringLiteral("Track cleared (GPS ready)") : QStringLiteral("Track cleared"));
+    setStatus(mHasGpsFix ? QStringLiteral("GNSS ±%1 m").arg(int(std::round(mGpsAccM)))
+                         : QStringLiteral("Track cleared"));
     update();
 }
 
@@ -359,8 +387,8 @@ void RouteMapItem::centerOnGps()
     if (mHasGpsFix) {
         mCenterLat = mGpsLat;
         mCenterLon = mGpsLon;
-        if (mZoom < 15.0) {
-            mZoom = 16.0;
+        if (mZoom < 16.0) {
+            mZoom = 16.5;
         }
         setFollowGps(true);
         update();
@@ -389,9 +417,9 @@ void RouteMapItem::fitTrack()
     setFollowGps(false);
 
     double w = std::max(100.0, width() * 0.8);
-    double h = std::max(100.0, height() * 0.65);
+    double h = std::max(100.0, height() * 0.6);
 
-    double bestZoom = 16.0;
+    double bestZoom = 16.5;
     for (double z = 18.0; z >= 4.0; z -= 0.25) {
         double dx = std::abs(lonToTileX(maxLon, z) - lonToTileX(minLon, z)) * 256.0;
         double dy = std::abs(latToTileY(minLat, z) - latToTileY(maxLat, z)) * 256.0;
@@ -447,7 +475,7 @@ bool RouteMapItem::loadCsvFile(QString filePath)
 
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        setStatus(QStringLiteral("Failed to open CSV"));
+        setStatus(QStringLiteral("Cannot open CSV"));
         return false;
     }
 
@@ -473,7 +501,7 @@ bool RouteMapItem::loadCsvFile(QString filePath)
     int iLat = colIdx(QStringLiteral("gnss_lat"));
     int iLon = colIdx(QStringLiteral("gnss_lon"));
     if (iLat < 0 || iLon < 0) {
-        setStatus(QStringLiteral("CSV has no GPS columns"));
+        setStatus(QStringLiteral("No GPS columns in CSV"));
         return false;
     }
 
@@ -483,7 +511,6 @@ bool RouteMapItem::loadCsvFile(QString filePath)
     int iWh = colIdx(QStringLiteral("watt_hours_used"));
     int iSpd = colIdx(QStringLiteral("speed_meters_per_sec"));
     int iGVel = colIdx(QStringLiteral("gnss_gVel"));
-    int iTachoM = colIdx(QStringLiteral("tacho_meters"));
 
     QVector<RouteTrackPoint> loaded;
     loaded.reserve(2048);
@@ -509,7 +536,7 @@ bool RouteMapItem::loadCsvFile(QString filePath)
         double segDist = 0.0;
         if (hasLast) {
             segDist = haversineMeters(lastLat, lastLon, lat, lon);
-            if (segDist < 1.5) {
+            if (segDist < 1.2) {
                 continue;
             }
             if (segDist < 500.0) {
@@ -532,24 +559,20 @@ bool RouteMapItem::loadCsvFile(QString filePath)
         pt.powerW = std::max(0.0, pt.vIn * pt.currentIn);
         pt.tempMos = valAt(iTMos);
 
-        double spd = std::abs(valAt(iSpd)) * 3.6;
-        if (spd < 0.2 && iGVel >= 0) {
-            spd = std::abs(valAt(iGVel)) * 3.6;
-        }
-        pt.speedKmh = spd;
+        double gSpd = (iGVel >= 0) ? (std::abs(valAt(iGVel)) * 3.6) : 0.0;
+        double eSpd = std::abs(valAt(iSpd)) * 3.6;
+        pt.gpsSpeedKmh = gSpd;
+        pt.speedKmh = (gSpd > 0.5) ? gSpd : eSpd;
 
         double wh = valAt(iWh);
         if (baseWh < 0.0) baseWh = wh;
         pt.whUsed = std::max(0.0, wh - baseWh);
         pt.distM = cumDist;
 
-        // If tacho_meters is valid and larger, prefer GPS dist for segment window
-        Q_UNUSED(iTachoM)
-
         pt.whPerKm = 0.0;
         for (int k = loaded.size() - 1; k >= 0; --k) {
             double dM = pt.distM - loaded[k].distM;
-            if (dM >= 60.0) {
+            if (dM >= 45.0) {
                 double dWh = pt.whUsed - loaded[k].whUsed;
                 pt.whPerKm = clampDouble(dWh / (dM / 1000.0), 0.0, 60.0);
                 break;
@@ -560,14 +583,14 @@ bool RouteMapItem::loadCsvFile(QString filePath)
     }
 
     if (loaded.isEmpty()) {
-        setStatus(QStringLiteral("No valid GPS points in CSV"));
+        setStatus(QStringLiteral("No valid GPS points"));
         return false;
     }
 
     mPoints = loaded;
     recomputeStats();
     fitTrack();
-    setStatus(QStringLiteral("%1 (%2 pts)").arg(QFileInfo(filePath).fileName()).arg(mPoints.size()));
+    setStatus(QStringLiteral("%1 · %2 pts").arg(QFileInfo(filePath).fileName()).arg(mPoints.size()));
     return true;
 }
 
@@ -620,33 +643,40 @@ void RouteMapItem::requestTile(int style, int z, int x, int y)
         return;
     }
 
-    // Try disk cache first
+    qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (mTileRetryAfter.contains(key) && nowMs < mTileRetryAfter.value(key)) {
+        return;
+    }
+
     QString path = tileCachePath(style, z, x, y);
     if (QFile::exists(path)) {
         QPixmap pix;
         if (pix.load(path)) {
             mTileCache.insert(key, pix);
             mTileOrder.append(key);
-            if (mTileOrder.size() > 180) {
+            if (mTileOrder.size() > 160) {
                 mTileCache.remove(mTileOrder.takeFirst());
             }
             return;
         }
     }
 
-    if (mTilePending.size() >= 12) {
+    if (mTilePending.size() >= 14) {
         return;
     }
 
     static const char *subs[3] = {"a", "b", "c"};
     const char *sub = subs[(std::abs(x + y)) % 3];
+    QString scheme = mUseHttps ? QStringLiteral("https") : QStringLiteral("http");
+
+    // Carto @2x tiles (512x512 HiDPI) work over both HTTPS and HTTP
     QString urlStr;
     if (style == 0) {
-        urlStr = QStringLiteral("https://%1.basemaps.cartocdn.com/dark_all/%2/%3/%4.png")
-                     .arg(sub).arg(z).arg(x).arg(y);
+        urlStr = QStringLiteral("%1://%2.basemaps.cartocdn.com/dark_all/%3/%4/%5@2x.png")
+                     .arg(scheme).arg(sub).arg(z).arg(x).arg(y);
     } else {
-        urlStr = QStringLiteral("https://tile.openstreetmap.org/%1/%2/%3.png")
-                     .arg(z).arg(x).arg(y);
+        urlStr = QStringLiteral("%1://%2.basemaps.cartocdn.com/rastertiles/voyager/%3/%4/%5@2x.png")
+                     .arg(scheme).arg(sub).arg(z).arg(x).arg(y);
     }
 
     QUrl tileUrl(urlStr);
@@ -670,9 +700,10 @@ void RouteMapItem::onTileReply(QNetworkReply *reply)
         QByteArray data = reply->readAll();
         QPixmap pix;
         if (pix.loadFromData(data)) {
+            mTileRetryAfter.remove(key);
             mTileCache.insert(key, pix);
             mTileOrder.append(key);
-            if (mTileOrder.size() > 180) {
+            if (mTileOrder.size() > 160) {
                 mTileCache.remove(mTileOrder.takeFirst());
             }
             QFile f(path);
@@ -681,6 +712,17 @@ void RouteMapItem::onTileReply(QNetworkReply *reply)
                 f.close();
             }
             update();
+        }
+    } else {
+        // Automatic fallback from HTTPS to HTTP if TLS fails on Android
+        if (mUseHttps && (reply->error() == QNetworkReply::SslHandshakeFailedError ||
+                          reply->error() == QNetworkReply::UnknownNetworkError ||
+                          reply->error() == QNetworkReply::ProtocolUnknownError)) {
+            mUseHttps = false;
+            mTileRetryAfter.clear();
+            update();
+        } else {
+            mTileRetryAfter.insert(key, QDateTime::currentMSecsSinceEpoch() + 8000);
         }
     }
     reply->deleteLater();
@@ -697,10 +739,8 @@ void RouteMapItem::paint(QPainter *painter)
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-    // Background fill
-    painter->fillRect(QRectF(0, 0, w, h), mMapStyle == 0 ? QColor(18, 22, 28) : QColor(232, 236, 240));
+    painter->fillRect(QRectF(0, 0, w, h), mMapStyle == 0 ? QColor(17, 19, 23) : QColor(236, 238, 241));
 
-    // Draw slippy map tiles
     int tz = int(clampDouble(std::floor(mZoom + 0.35), 3.0, 19.0));
     double scale = std::pow(2.0, mZoom - tz);
     double tilePx = 256.0 * scale;
@@ -714,7 +754,7 @@ void RouteMapItem::paint(QPainter *painter)
     int minTy = int(std::floor(cy - (h * 0.5) / tilePx)) - 1;
     int maxTy = int(std::floor(cy + (h * 0.5) / tilePx)) + 1;
 
-    QPen gridPen(mMapStyle == 0 ? QColor(34, 42, 54) : QColor(200, 206, 214), 1.0);
+    QPen gridPen(mMapStyle == 0 ? QColor(28, 32, 39) : QColor(214, 218, 224), 1.0);
 
     for (int ty = minTy; ty <= maxTy; ++ty) {
         if (ty < 0 || ty >= maxTile) continue;
@@ -742,27 +782,24 @@ void RouteMapItem::paint(QPainter *painter)
         return QPointF(sx, sy);
     };
 
-    // Draw heatmap track
+    // Draw route heatmap
     if (mPoints.size() >= 2) {
-        // Casing pass (dark outline for high contrast)
-        QPen casingPen(QColor(0, 0, 0, 150), 8.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-        QPen gapPen(QColor(180, 180, 180, 110), 2.0, Qt::DashLine, Qt::RoundCap);
+        QPen casingPen(QColor(0, 0, 0, 170), 8.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        QPen gapPen(QColor(156, 163, 175, 110), 2.0, Qt::DashLine, Qt::RoundCap);
 
         QPointF prevPt = toScreen(mPoints[0].lat, mPoints[0].lon);
         double prevLat = mPoints[0].lat;
         double prevLon = mPoints[0].lon;
 
-        // First pass: dark casing
         painter->setPen(casingPen);
         for (int i = 1; i < mPoints.size(); ++i) {
             QPointF curPt = toScreen(mPoints[i].lat, mPoints[i].lon);
             double dx = curPt.x() - prevPt.x();
             double dy = curPt.y() - prevPt.y();
-            if (dx * dx + dy * dy < 4.0 && i + 1 < mPoints.size()) {
+            if (dx * dx + dy * dy < 2.25 && i + 1 < mPoints.size()) {
                 continue;
             }
-            double distM = haversineMeters(prevLat, prevLon, mPoints[i].lat, mPoints[i].lon);
-            if (distM < 500.0) {
+            if (haversineMeters(prevLat, prevLon, mPoints[i].lat, mPoints[i].lon) < 500.0) {
                 painter->drawLine(prevPt, curPt);
             }
             prevPt = curPt;
@@ -770,7 +807,6 @@ void RouteMapItem::paint(QPainter *painter)
             prevLon = mPoints[i].lon;
         }
 
-        // Second pass: colored heatmap segments
         prevPt = toScreen(mPoints[0].lat, mPoints[0].lon);
         prevLat = mPoints[0].lat;
         prevLon = mPoints[0].lon;
@@ -780,17 +816,16 @@ void RouteMapItem::paint(QPainter *painter)
             QPointF curPt = toScreen(mPoints[i].lat, mPoints[i].lon);
             double dx = curPt.x() - prevPt.x();
             double dy = curPt.y() - prevPt.y();
-            if (dx * dx + dy * dy < 4.0 && i + 1 < mPoints.size()) {
+            if (dx * dx + dy * dy < 2.25 && i + 1 < mPoints.size()) {
                 continue;
             }
             double curNorm = metricNorm(mPoints[i]);
-            double distM = haversineMeters(prevLat, prevLon, mPoints[i].lat, mPoints[i].lon);
-            if (distM >= 500.0) {
+            if (haversineMeters(prevLat, prevLon, mPoints[i].lat, mPoints[i].lon) >= 500.0) {
                 painter->setPen(gapPen);
                 painter->drawLine(prevPt, curPt);
             } else {
                 QColor c = heatColor(0.5 * (prevNorm + curNorm));
-                painter->setPen(QPen(c, 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                painter->setPen(QPen(c, 4.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
                 painter->drawLine(prevPt, curPt);
             }
             prevPt = curPt;
@@ -799,27 +834,30 @@ void RouteMapItem::paint(QPainter *painter)
             prevNorm = curNorm;
         }
 
-        // Start marker (green)
+        // Start & end pins
         QPointF pStart = toScreen(mPoints.first().lat, mPoints.first().lon);
-        painter->setPen(QPen(Qt::white, 2.0));
-        painter->setBrush(QColor(0, 230, 118));
-        painter->drawEllipse(pStart, 6.5, 6.5);
+        painter->setPen(QPen(QColor(243, 244, 246), 2.0));
+        painter->setBrush(QColor(16, 185, 129));
+        painter->drawEllipse(pStart, 5.5, 5.5);
 
-        // End marker (red-orange)
         QPointF pEnd = toScreen(mPoints.last().lat, mPoints.last().lon);
-        painter->setPen(QPen(Qt::white, 2.0));
-        painter->setBrush(QColor(255, 61, 0));
-        painter->drawEllipse(pEnd, 6.5, 6.5);
+        painter->setPen(QPen(QColor(243, 244, 246), 2.0));
+        painter->setBrush(QColor(239, 68, 68));
+        painter->drawEllipse(pEnd, 5.5, 5.5);
     }
 
-    // Live GPS marker
+    // Live GNSS position marker + accuracy ring
     if (mHasGpsFix) {
         QPointF gPt = toScreen(mGpsLat, mGpsLon);
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(QColor(42, 130, 218, 70));
-        painter->drawEllipse(gPt, 16.0, 16.0);
-        painter->setPen(QPen(Qt::white, 2.5));
-        painter->setBrush(QColor(42, 130, 218));
-        painter->drawEllipse(gPt, 7.0, 7.0);
+        if (mGpsAccM > 2.0 && mGpsAccM < 80.0) {
+            double metersPerPx = 156543.03392 * std::cos(mGpsLat * M_PI / 180.0) / std::pow(2.0, mZoom);
+            double accPx = clampDouble(mGpsAccM / std::max(0.05, metersPerPx), 10.0, 64.0);
+            painter->setPen(QPen(QColor(59, 130, 246, 90), 1.0));
+            painter->setBrush(QColor(59, 130, 246, 32));
+            painter->drawEllipse(gPt, accPx, accPx);
+        }
+        painter->setPen(QPen(QColor(243, 244, 246), 2.5));
+        painter->setBrush(QColor(59, 130, 246));
+        painter->drawEllipse(gPt, 6.5, 6.5);
     }
 }
