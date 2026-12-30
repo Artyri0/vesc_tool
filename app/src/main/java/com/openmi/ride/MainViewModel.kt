@@ -4,23 +4,27 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.openmi.ride.ble.VescBleClient
+import com.openmi.ride.data.RideProfile
+import com.openmi.ride.data.ThemeMode
+import com.openmi.ride.data.UserPrefs
+import com.openmi.ride.data.UserPrefsRepository
 import com.openmi.ride.location.HeatMetric
 import com.openmi.ride.location.RideTracker
 import com.openmi.ride.ui.theme.AccentPreset
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import java.io.File
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     val ble = VescBleClient(application)
     val tracker = RideTracker(application)
+    private val prefsRepo = UserPrefsRepository(application)
 
-    private val _darkTheme = MutableStateFlow(true)
-    val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
-
-    private val _accentPreset = MutableStateFlow(AccentPreset.DYNAMIC)
-    val accentPreset: StateFlow<AccentPreset> = _accentPreset.asStateFlow()
+    val userPrefs: StateFlow<UserPrefs> = prefsRepo.prefsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = UserPrefs()
+    )
 
     private val _heatMetric = MutableStateFlow(HeatMetric.SPEED)
     val heatMetric: StateFlow<HeatMetric> = _heatMetric.asStateFlow()
@@ -31,6 +35,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _tilt3D = MutableStateFlow(true)
     val tilt3D: StateFlow<Boolean> = _tilt3D.asStateFlow()
 
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    val startTimeMs: Long = System.currentTimeMillis()
+
     init {
         viewModelScope.launch {
             ble.values.collect { v ->
@@ -39,11 +48,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setDarkTheme(dark: Boolean) { _darkTheme.value = dark }
-    fun setAccentPreset(preset: AccentPreset) { _accentPreset.value = preset }
-    fun setHeatMetric(metric: HeatMetric) { _heatMetric.value = metric }
-    fun toggleDarkMap() { _darkMap.value = !_darkMap.value }
-    fun toggleTilt3D() { _tilt3D.value = !_tilt3D.value }
+    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { prefsRepo.setThemeMode(mode) }
+    fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { prefsRepo.setDynamicColor(enabled) }
+    fun setAccentPreset(preset: AccentPreset) = viewModelScope.launch { prefsRepo.setAccentPreset(preset) }
+    fun setPreferredDevice(mac: String, name: String) = viewModelScope.launch {
+        prefsRepo.setPreferredDevice(mac, name)
+        showToast("Preferred: $name")
+    }
+
+    fun setHeatMetric(metric: HeatMetric) { _heatMetric.update { metric } }
+    fun toggleDarkMap() { _darkMap.update { !it } }
+    fun toggleTilt3D() { _tilt3D.update { !it } }
+    fun showToast(msg: String) { _toastMessage.value = msg }
+    fun clearToast() { _toastMessage.value = null }
+
+    fun applyProfile(profile: RideProfile) {
+        val mc = ble.mcConf.value
+        if (mc != null) {
+            val updated = mc.copy(
+                motorCurrentMax = profile.motorMaxA,
+                batteryCurrentMax = profile.battMaxA,
+                fwCurrentMax = profile.fwMaxA,
+                fwDutyStart = profile.fwDutyPct / 100f
+            )
+            ble.writeMcConf(updated)
+        }
+        val om = ble.openMi.value.copy(
+            sportKmh = profile.speedLimitKmh,
+            sportAmp = profile.battMaxA.toInt()
+        )
+        ble.saveOpenMiSettings(om)
+        showToast("Profile '${profile.name}' applied")
+    }
+
+    fun addProfile(profile: RideProfile) = viewModelScope.launch {
+        val updated = userPrefs.value.profiles + profile
+        prefsRepo.saveProfiles(updated)
+        showToast("Profile '${profile.name}' saved")
+    }
+
+    fun deleteProfile(id: String) = viewModelScope.launch {
+        val updated = userPrefs.value.profiles.filterNot { it.id == id }
+        prefsRepo.saveProfiles(updated)
+    }
+
+    fun backupConfigsToLocal(): String {
+        val dir = File(getApplication<Application>().getExternalFilesDir(null), "backups").apply { mkdirs() }
+        var count = 0
+        ble.mcConf.value?.rawPayload?.let {
+            File(dir, "mcconf_backup.bin").writeBytes(it)
+            count++
+        }
+        ble.appConf.value?.rawPayload?.let {
+            File(dir, "appconf_backup.bin").writeBytes(it)
+            count++
+        }
+        val msg = if (count > 0) "Backed up $count configs to ${dir.name}/" else "Read configs from scooter first"
+        showToast(msg)
+        return msg
+    }
 
     override fun onCleared() {
         ble.disconnect()

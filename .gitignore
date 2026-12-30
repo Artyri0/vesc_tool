@@ -5,3 +5,4 @@ local.properties
 .idea/
 *.iml
 release_apk/
+.agent/

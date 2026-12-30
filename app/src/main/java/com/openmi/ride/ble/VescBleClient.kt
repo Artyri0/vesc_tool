@@ -22,6 +22,13 @@ data class BleDeviceItem(
 
 enum class BleConnectionState { DISCONNECTED, SCANNING, CONNECTING, CONNECTED }
 
+data class FwInfo(
+    val fwMajor: Int = 0,
+    val fwMinor: Int = 0,
+    val hwName: String = "",
+    val uuidHex: String = ""
+)
+
 class VescBleClient(private val context: Context) {
     companion object {
         val NUS_SERVICE: UUID = UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e")
@@ -58,6 +65,12 @@ class VescBleClient(private val context: Context) {
 
     private val _mcConf = MutableStateFlow<McConfPatch?>(null)
     val mcConf: StateFlow<McConfPatch?> = _mcConf.asStateFlow()
+
+    private val _appConf = MutableStateFlow<AppConfPatch?>(null)
+    val appConf: StateFlow<AppConfPatch?> = _appConf.asStateFlow()
+
+    private val _fwInfo = MutableStateFlow(FwInfo())
+    val fwInfo: StateFlow<FwInfo> = _fwInfo.asStateFlow()
 
     private val _openMi = MutableStateFlow(OpenMiSettings())
     val openMi: StateFlow<OpenMiSettings> = _openMi.asStateFlow()
@@ -216,9 +229,13 @@ class VescBleClient(private val context: Context) {
         pollJob?.cancel()
         pollJob = scope.launch {
             delay(400)
+            sendCommand(byteArrayOf(VescCommands.COMM_FW_VERSION.toByte()))
+            delay(200)
             sendTerminalCmd("mode")
             delay(250)
             requestMcConf()
+            delay(350)
+            requestAppConf()
             var tick = 0
             while (isActive && _connectionState.value == BleConnectionState.CONNECTED) {
                 sendCommand(byteArrayOf(VescCommands.COMM_GET_VALUES.toByte()))
@@ -273,6 +290,17 @@ class VescBleClient(private val context: Context) {
         _statusBanner.value = "Motor config written to Flash"
     }
 
+    fun requestAppConf() {
+        sendCommand(byteArrayOf(VescCommands.COMM_GET_APPCONF.toByte()))
+    }
+
+    fun writeAppConf(conf: AppConfPatch) {
+        val payload = AppConfCodec.encodeForSetAppconf(conf)
+        sendCommand(payload)
+        _appConf.value = conf
+        _statusBanner.value = "App config written to Flash"
+    }
+
     fun sendTerminalCmd(cmd: String) {
         val bytes = cmd.toByteArray(Charsets.UTF_8)
         val payload = ByteArray(bytes.size + 1)
@@ -322,11 +350,31 @@ class VescBleClient(private val context: Context) {
             VescCommands.CAMILO_TO_DASH -> {
                 VescProtocol.parseDashState(pl)?.let { _dash.value = it }
             }
+            VescCommands.COMM_FW_VERSION -> {
+                if (pl.size >= 4) {
+                    val maj = pl[1].toInt() and 0xFF
+                    val min = pl[2].toInt() and 0xFF
+                    var idx = 3
+                    while (idx < pl.size && pl[idx].toInt() != 0) idx++
+                    val hw = String(pl, 3, (idx - 3).coerceAtLeast(0), Charsets.UTF_8)
+                    val uuidStart = idx + 1
+                    val uuid = if (uuidStart + 12 <= pl.size) {
+                        pl.copyOfRange(uuidStart, uuidStart + 12).joinToString("") { "%02X".format(it) }
+                    } else ""
+                    _fwInfo.value = FwInfo(maj, min, hw, uuid)
+                }
+            }
             VescCommands.COMM_GET_MCCONF -> {
                 McConfCodec.decode(pl)?.let { _mcConf.value = it }
             }
             VescCommands.COMM_SET_MCCONF -> {
                 _statusBanner.value = "MCCONF ACK OK"
+            }
+            VescCommands.COMM_GET_APPCONF -> {
+                AppConfCodec.decode(pl)?.let { _appConf.value = it }
+            }
+            VescCommands.COMM_SET_APPCONF -> {
+                _statusBanner.value = "APPCONF ACK OK"
             }
             VescCommands.COMM_PRINT -> {
                 val text = String(pl, 1, pl.size - 1, Charsets.UTF_8).trim()

@@ -338,14 +338,15 @@ fun Map3DScreen(vm: MainViewModel) {
             }
         }
 
-        // Bottom telemetry & record dock
+        // Bottom telemetry & record dock (sits cleanly above floating toolbar)
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = cs.surfaceContainer.copy(alpha = 0.94f),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(12.dp)
+                .navigationBarsPadding()
+                .padding(start = 12.dp, end = 12.dp, bottom = 84.dp)
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),

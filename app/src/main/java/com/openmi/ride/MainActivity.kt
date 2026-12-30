@@ -8,27 +8,46 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openmi.ride.ui.screens.BmsScreen
 import com.openmi.ride.ui.screens.ConfigScreen
 import com.openmi.ride.ui.screens.DashboardScreen
 import com.openmi.ride.ui.screens.Map3DScreen
 import com.openmi.ride.ui.theme.OpenMiTheme
+import com.openmi.ride.ui.theme.rememberMorphingShape
+import com.openmi.ride.ui.theme.tactilePressScale
 
-private enum class NavTab(val label: String, val icon: ImageVector) {
-    RIDE("Ride", Icons.Rounded.Speed),
-    MAP("Map 3D", Icons.Rounded.Map),
-    BMS("BMS", Icons.Rounded.BatteryChargingFull),
-    CONFIG("Config", Icons.Rounded.Tune)
+private enum class NavTab(
+    val label: String,
+    val iconInactive: ImageVector,
+    val iconActive: ImageVector
+) {
+    RIDE("Ride", Icons.Outlined.Speed, Icons.Rounded.Speed),
+    MAP("Map 3D", Icons.Outlined.Map, Icons.Rounded.Map),
+    BMS("BMS", Icons.Outlined.BatteryChargingFull, Icons.Rounded.BatteryChargingFull),
+    CONFIG("Config", Icons.Outlined.Tune, Icons.Rounded.Tune)
 }
 
 class MainActivity : ComponentActivity() {
@@ -38,41 +57,117 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { }
 
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         requestRuntimePermissions()
 
         setContent {
-            val dark by vm.darkTheme.collectAsStateWithLifecycle()
-            val preset by vm.accentPreset.collectAsStateWithLifecycle()
+            val prefs by vm.userPrefs.collectAsStateWithLifecycle()
+            val toast by vm.toastMessage.collectAsStateWithLifecycle()
             var selectedTab by remember { mutableStateOf(NavTab.RIDE) }
+            val snackbarHostState = remember { SnackbarHostState() }
 
-            OpenMiTheme(darkTheme = dark, preset = preset) {
+            LaunchedEffect(toast) {
+                val msg = toast ?: return@LaunchedEffect
+                snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+                vm.clearToast()
+            }
+
+            OpenMiTheme(
+                themeMode = prefs.themeMode,
+                dynamicColor = prefs.dynamicColor,
+                preset = prefs.accentPreset
+            ) {
+                val cs = MaterialTheme.colorScheme
+                val motion = MaterialTheme.motionScheme
+
                 Scaffold(
-                    bottomBar = {
-                        NavigationBar {
-                            NavTab.entries.forEach { tab ->
-                                NavigationBarItem(
-                                    selected = selectedTab == tab,
-                                    onClick = { selectedTab = tab },
-                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                    label = { Text(tab.label) }
-                                )
-                            }
-                        }
+                    containerColor = cs.surface,
+                    snackbarHost = {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.padding(bottom = 84.dp)
+                        )
                     }
                 ) { innerPadding ->
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(innerPadding)
+                            .padding(top = innerPadding.calculateTopPadding())
                     ) {
-                        when (selectedTab) {
-                            NavTab.RIDE -> DashboardScreen(vm)
-                            NavTab.MAP -> Map3DScreen(vm)
-                            NavTab.BMS -> BmsScreen(vm)
-                            NavTab.CONFIG -> ConfigScreen(vm)
+                        // Expressive spring spatial screen transition
+                        AnimatedContent(
+                            targetState = selectedTab,
+                            transitionSpec = {
+                                (fadeIn(motion.defaultEffectsSpec()) +
+                                    scaleIn(initialScale = 0.96f, animationSpec = motion.defaultSpatialSpec()))
+                                    .togetherWith(fadeOut(motion.fastEffectsSpec()))
+                            },
+                            label = "navTab"
+                        ) { tab ->
+                            when (tab) {
+                                NavTab.RIDE -> DashboardScreen(vm)
+                                NavTab.MAP -> Map3DScreen(vm)
+                                NavTab.BMS -> BmsScreen(vm)
+                                NavTab.CONFIG -> ConfigScreen(vm)
+                            }
+                        }
+
+                        // Real M3 Expressive Floating Toolbar navigation hub
+                        HorizontalFloatingToolbar(
+                            expanded = true,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(bottom = 14.dp, start = 16.dp, end = 16.dp),
+                            colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(
+                                toolbarContainerColor = cs.surfaceContainerHighest,
+                                toolbarContentColor = cs.onSurface
+                            )
+                        ) {
+                            NavTab.entries.forEach { tab ->
+                                val selected = selectedTab == tab
+                                val interaction = remember { MutableInteractionSource() }
+                                val itemShape = rememberMorphingShape(
+                                    selected = selected,
+                                    restRadius = 24.dp,
+                                    activeRadius = 16.dp
+                                )
+                                val bg by animateColorAsState(
+                                    if (selected) cs.primaryContainer else Color.Transparent,
+                                    motion.defaultEffectsSpec(),
+                                    label = "tabBg"
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .height(44.dp)
+                                        .clip(itemShape)
+                                        .background(bg)
+                                        .tactilePressScale(interaction, pressedScale = 0.93f)
+                                        .clickable(
+                                            interactionSource = interaction,
+                                            indication = null
+                                        ) { selectedTab = tab }
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (selected) tab.iconActive else tab.iconInactive,
+                                        contentDescription = tab.label,
+                                        tint = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                    )
+                                    if (selected) {
+                                        Text(
+                                            text = tab.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = cs.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
