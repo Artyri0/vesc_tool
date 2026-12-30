@@ -1,0 +1,74 @@
+name: OpenMi Ride UI smoke test
+on:
+  workflow_dispatch:
+  push:
+    branches: [kotlin-openmi-ride]
+    paths:
+      - '.github/workflows/openmi_ui.yml'
+      - 'scripts/smoke_android.py'
+      - 'app/src/main/**'
+
+permissions:
+  contents: read
+
+jobs:
+  pixel-layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build x86_64 debug APK in disposable emulator checkout
+        run: |
+          sed -i 's/abiFilters += "arm64-v8a"/abiFilters += "x86_64"/' app/build.gradle.kts
+          gradle assembleDebug --no-daemon
+      - name: Enable KVM for the runner
+        run: sudo chgrp "$(id -gn)" /dev/kvm && sudo chmod g+rw /dev/kvm
+      - name: Check four tabs and capture Android crash buffer
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          disable-animations: true
+          script: |
+            adb shell wm size 1080x2400
+            adb shell wm density 420
+            adb shell cmd uimode night yes
+            adb emu geo fix 30.5234 50.4501
+            adb install -g app/build/outputs/apk/debug/app-debug.apk
+            python3 scripts/smoke_android.py --serial "$(adb get-serialno)"
+      - name: Upload emulator screenshots and crash log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openmi-ui-api35
+          path: build/screens
+          retention-days: 14
+      - name: Preview emulator screenshots in job log
+        if: always() && hashFiles('build/screens/*.png') != ''
+        run: |
+          python3 -m pip install --quiet Pillow
+          python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          from base64 import b64encode
+          import io, textwrap
+          for path in sorted(Path('build/screens').glob('*.png')):
+              image = Image.open(path).convert('RGB')
+              image.thumbnail((405, 900))
+              data = io.BytesIO()
+              image.save(data, 'JPEG', quality=83, optimize=True)
+              for chunk in textwrap.wrap(b64encode(data.getvalue()).decode(), 4000):
+                  print(f'PREVIEW-{path.stem} {chunk}')
+          PY
