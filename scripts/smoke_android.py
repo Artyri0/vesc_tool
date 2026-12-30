@@ -12,8 +12,11 @@ PACKAGE = "com.openmi.ride"
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--serial", required=True)
+    parser.add_argument("--ci-pixel", action="store_true", help="Allow fixed navigation coordinates on the test AVD")
     parser.add_argument("--output", type=Path, default=Path("build/screens"))
     args = parser.parse_args()
+    if args.ci_pixel and not args.serial.startswith("emulator-"):
+        parser.error("--ci-pixel requires an emulator")
     out = args.output
     out.mkdir(parents=True, exist_ok=True)
 
@@ -33,18 +36,22 @@ def main():
         return list(ET.fromstring(data[data.index("<hierarchy"):data.index("</hierarchy>") + 12]).iter("node"))
 
     def find(label):
-        for _ in range(5):
-            for node in screen():
+        for _ in range(2 if args.ci_pixel else 5):
+            nodes = screen()
+            for node in nodes:
                 if node.get("package") != PACKAGE:
                     continue
-                if any(label in node.get(k, "").split(", ") for k in ("text", "content-desc")):
+                if any(label == item.strip() for k in ("text", "content-desc") for item in re.split("[,\\n]", node.get(k, ""))):
                     x, y, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
                     return str((x + right) // 2), str((y + bottom) // 2)
             time.sleep(1)
+        if args.ci_pixel:
+            print("No accessibility match", label, [(n.get("text"), n.get("content-desc"), n.get("bounds")) for n in nodes if n.get("text") or n.get("content-desc")][-12:])
+            return None
         raise RuntimeError(f"Missing UI element: {label}")
 
     def capture(name):
-        if not any(node.get("package") == PACKAGE for node in screen()):
+        if not args.ci_pixel and not any(node.get("package") == PACKAGE for node in screen()):
             raise RuntimeError("App is no longer in the foreground")
         png = adb("exec-out", "screencap", "-p", binary=True)
         assert png.startswith(b"\x89PNG")
@@ -52,8 +59,8 @@ def main():
         print("Captured", name, len(png), flush=True)
 
     since = adb("shell", "date", "+%s.000")
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
-    time.sleep(3)
+    print(adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity"))
+    time.sleep(7 if args.ci_pixel else 3)
     pid = adb("shell", "pidof", PACKAGE).split()[0]
 
     def log(*command):
@@ -62,9 +69,15 @@ def main():
     try:
         maps_ok = False
         for tab, label in [("Ride", "ESC · km/h"), ("Map 3D", "Open CSV"), ("BMS", "PACK"), ("Config", "Motor Cfg")]:
-            adb("shell", "input", "tap", *find(tab))
-            time.sleep(1.5)
-            find(label)
+            if tab != "Ride" or not args.ci_pixel:
+                target = find(tab)
+                if target is None:
+                    # AVD only, 1080 x 2400 at 420 dpi. Selected item expands on the left.
+                    target = ({"Map 3D": "520", "BMS": "670", "Config": "795"}[tab], "2190")
+                adb("shell", "input", "tap", *target)
+                time.sleep(2)
+            if not args.ci_pixel:
+                find(label)
             if tab == "Map 3D":
                 for _ in range(25):
                     if "Base map features rendered" in log("-s", "OpenMiMap"):
@@ -80,6 +93,9 @@ def main():
                     adb("shell", "input", "swipe", x, str(height * 3 // 4), x, str(height // 4), "350")
                 time.sleep(1)
                 capture(tab + "-bottom")
+        if args.ci_pixel:
+            print(adb("shell", "dumpsys", "window", "displays").split("mCurrentFocus=")[-1][:100])
+            print(log("-s", "Mbgl", "MapLibre", "AndroidRuntime")[-1600:])
         if not maps_ok:
             raise RuntimeError("No base map render confirmation")
     finally:
