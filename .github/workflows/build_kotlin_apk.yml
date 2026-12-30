@@ -1,0 +1,55 @@
+name: Build OpenMi Ride (Kotlin + MapLibre 3D APK)
+
+on:
+  push:
+    branches:
+      - kotlin-openmi-ride
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-kotlin-apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout kotlin-openmi-ride
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Run unit tests (McConf 484B round-trip + VESC CRC) and build APK
+        run: |
+          gradle testDebugUnitTest assembleRelease --no-daemon --stacktrace
+          mkdir -p release_apk
+          cp app/build/outputs/apk/release/app-release.apk release_apk/OpenMi_Ride_1.0.0.apk
+          ls -lh release_apk/OpenMi_Ride_1.0.0.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openmi_ride_kotlin_apk
+          path: release_apk/OpenMi_Ride_1.0.0.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-openmi-kotlin
+          name: "OpenMi Ride 1.0.0 (Kotlin + Compose M3E + MapLibre 3D)"
+          body: |
+            ### Native Kotlin + Jetpack Compose + MapLibre 3D
+            - **Material 3 Expressive + unslop UI**: Dynamic Color (Material You) + 5 accent presets with spring motion transitions, dark/light theme.
+            - **MapLibre 3D**: `dark_3d.json` + OpenFreeMap Liberty 3D buildings, 2-finger rotation, 3D tilt toggle, `FusedLocationProvider` 1 Hz Doppler GPS speed + anti-spiderweb recording + live heatmap (`Speed`, `Power`, `Current`, `MOSFET`, `Wh/km`) + CSV open/export.
+            - **VESC BLE NUS Core**: live telemetry, 10S BMS cell bars, OpenMi modes (`ECO/DRIVE/SPORT` in Amps, Kickstart, Cruise), live 484-byte patch-preserving `McConf` reader/writer (unit-tested against real scooter `mcconf.bin`), and VESC Terminal.
+          files: release_apk/OpenMi_Ride_1.0.0.apk
+          draft: false
+          prerelease: false
