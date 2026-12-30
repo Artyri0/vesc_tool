@@ -12,16 +12,29 @@ import kotlin.math.roundToInt
  */
 data class McConfPatch(
     val rawPayload: ByteArray, // 484 bytes starting with MCCONF_SIGNATURE (0x968A9B08)
+    val motorType: Int = 2,    // 0=BLDC, 1=DC, 2=FOC
+    val sensorMode: Int = 2,   // 0=Sensorless, 1=Sensored, 2=Hybrid
     val motorCurrentMax: Float,
     val motorCurrentMin: Float,
     val batteryCurrentMax: Float,
     val batteryCurrentMin: Float,
+    val absCurrentMax: Float = 130f,
+    val minVin: Float = 8f,
+    val maxVin: Float = 57f,
     val batteryCutStart: Float,
     val batteryCutEnd: Float,
     val tempFetStart: Float,
     val tempFetEnd: Float,
+    val tempMotorStart: Float = 85f,
+    val tempMotorEnd: Float = 100f,
     val maxDuty: Float,
+    val wattMax: Float = 15000f,
+    val wattMin: Float = -15000f,
     val dutyStart: Float,
+    val focSensorMode: Int = 2, // 0=Sensorless, 1=Encoder, 2=Hall, 3=HFI
+    val focMotorR: Float = 0f,
+    val focMotorL: Float = 0f,
+    val focFluxLinkage: Float = 0f,
     val fwCurrentMax: Float,
     val fwDutyStart: Float,
     val fwRampTime: Float,
@@ -37,16 +50,29 @@ object McConfCodec {
     const val EXPECTED_LENGTH: Int = 484
 
     // Verified offsets from confgenerator.c against live backups/mcconf.bin
+    private const val OFF_MOTOR_TYPE = 6
+    private const val OFF_SENSOR_MODE = 7
     private const val OFF_L_CURRENT_MAX = 8
     private const val OFF_L_CURRENT_MIN = 12
     private const val OFF_L_IN_CURRENT_MAX = 16
     private const val OFF_L_IN_CURRENT_MIN = 20
+    private const val OFF_L_ABS_CURRENT_MAX = 24
+    private const val OFF_L_MIN_VIN = 46
+    private const val OFF_L_MAX_VIN = 50
     private const val OFF_L_BATTERY_CUT_START = 54
     private const val OFF_L_BATTERY_CUT_END = 58
     private const val OFF_L_TEMP_FET_START = 63
     private const val OFF_L_TEMP_FET_END = 65
+    private const val OFF_L_TEMP_MOTOR_START = 67
+    private const val OFF_L_TEMP_MOTOR_END = 69
     private const val OFF_L_MAX_DUTY = 75
+    private const val OFF_L_WATT_MAX = 77
+    private const val OFF_L_WATT_MIN = 81
     private const val OFF_L_DUTY_START = 89
+    private const val OFF_FOC_SENSOR_MODE = 172
+    private const val OFF_FOC_MOTOR_L = 181
+    private const val OFF_FOC_MOTOR_R = 189
+    private const val OFF_FOC_MOTOR_FLUX_LINKAGE = 193
     private const val OFF_FOC_HALL_TABLE = 237
     private const val OFF_FOC_FW_CURRENT_MAX = 318
     private const val OFF_FOC_FW_DUTY_START = 322
@@ -72,16 +98,29 @@ object McConfCodec {
         val halls = (0 until 8).map { raw[OFF_FOC_HALL_TABLE + it].toInt() and 0xFF }
         return McConfPatch(
             rawPayload = raw,
+            motorType = raw[OFF_MOTOR_TYPE].toInt() and 0xFF,
+            sensorMode = raw[OFF_SENSOR_MODE].toInt() and 0xFF,
             motorCurrentMax = readFloat32Auto(raw, OFF_L_CURRENT_MAX),
             motorCurrentMin = readFloat32Auto(raw, OFF_L_CURRENT_MIN),
             batteryCurrentMax = readFloat32Auto(raw, OFF_L_IN_CURRENT_MAX),
             batteryCurrentMin = readFloat32Auto(raw, OFF_L_IN_CURRENT_MIN),
+            absCurrentMax = readFloat32Auto(raw, OFF_L_ABS_CURRENT_MAX),
+            minVin = readFloat32Auto(raw, OFF_L_MIN_VIN),
+            maxVin = readFloat32Auto(raw, OFF_L_MAX_VIN),
             batteryCutStart = readFloat32Auto(raw, OFF_L_BATTERY_CUT_START),
             batteryCutEnd = readFloat32Auto(raw, OFF_L_BATTERY_CUT_END),
             tempFetStart = readFloat16(raw, OFF_L_TEMP_FET_START, 10f),
             tempFetEnd = readFloat16(raw, OFF_L_TEMP_FET_END, 10f),
+            tempMotorStart = readFloat16(raw, OFF_L_TEMP_MOTOR_START, 10f),
+            tempMotorEnd = readFloat16(raw, OFF_L_TEMP_MOTOR_END, 10f),
             maxDuty = readFloat16(raw, OFF_L_MAX_DUTY, 10000f),
+            wattMax = readFloat32Auto(raw, OFF_L_WATT_MAX),
+            wattMin = readFloat32Auto(raw, OFF_L_WATT_MIN),
             dutyStart = readFloat16(raw, OFF_L_DUTY_START, 10000f),
+            focSensorMode = raw[OFF_FOC_SENSOR_MODE].toInt() and 0xFF,
+            focMotorR = readFloat32Auto(raw, OFF_FOC_MOTOR_R),
+            focMotorL = readFloat32Auto(raw, OFF_FOC_MOTOR_L),
+            focFluxLinkage = readFloat32Auto(raw, OFF_FOC_MOTOR_FLUX_LINKAGE),
             fwCurrentMax = readFloat32Auto(raw, OFF_FOC_FW_CURRENT_MAX),
             fwDutyStart = readFloat16(raw, OFF_FOC_FW_DUTY_START, 10000f),
             fwRampTime = readFloat16(raw, OFF_FOC_FW_RAMP_TIME, 1000f),
@@ -95,16 +134,29 @@ object McConfCodec {
 
     fun encodeForSetMcconf(conf: McConfPatch): ByteArray {
         val out = conf.rawPayload.copyOf()
+        out[OFF_MOTOR_TYPE] = (conf.motorType and 0xFF).toByte()
+        out[OFF_SENSOR_MODE] = (conf.sensorMode and 0xFF).toByte()
         writeFloat32Auto(out, OFF_L_CURRENT_MAX, conf.motorCurrentMax)
         writeFloat32Auto(out, OFF_L_CURRENT_MIN, conf.motorCurrentMin)
         writeFloat32Auto(out, OFF_L_IN_CURRENT_MAX, conf.batteryCurrentMax)
         writeFloat32Auto(out, OFF_L_IN_CURRENT_MIN, conf.batteryCurrentMin)
+        writeFloat32Auto(out, OFF_L_ABS_CURRENT_MAX, conf.absCurrentMax)
+        writeFloat32Auto(out, OFF_L_MIN_VIN, conf.minVin)
+        writeFloat32Auto(out, OFF_L_MAX_VIN, conf.maxVin)
         writeFloat32Auto(out, OFF_L_BATTERY_CUT_START, conf.batteryCutStart)
         writeFloat32Auto(out, OFF_L_BATTERY_CUT_END, conf.batteryCutEnd)
         writeFloat16(out, OFF_L_TEMP_FET_START, conf.tempFetStart, 10f)
         writeFloat16(out, OFF_L_TEMP_FET_END, conf.tempFetEnd, 10f)
+        writeFloat16(out, OFF_L_TEMP_MOTOR_START, conf.tempMotorStart, 10f)
+        writeFloat16(out, OFF_L_TEMP_MOTOR_END, conf.tempMotorEnd, 10f)
         writeFloat16(out, OFF_L_MAX_DUTY, conf.maxDuty, 10000f)
+        writeFloat32Auto(out, OFF_L_WATT_MAX, conf.wattMax)
+        writeFloat32Auto(out, OFF_L_WATT_MIN, conf.wattMin)
         writeFloat16(out, OFF_L_DUTY_START, conf.dutyStart, 10000f)
+        out[OFF_FOC_SENSOR_MODE] = (conf.focSensorMode and 0xFF).toByte()
+        writeFloat32Auto(out, OFF_FOC_MOTOR_R, conf.focMotorR)
+        writeFloat32Auto(out, OFF_FOC_MOTOR_L, conf.focMotorL)
+        writeFloat32Auto(out, OFF_FOC_MOTOR_FLUX_LINKAGE, conf.focFluxLinkage)
         writeFloat32Auto(out, OFF_FOC_FW_CURRENT_MAX, conf.fwCurrentMax)
         writeFloat16(out, OFF_FOC_FW_DUTY_START, conf.fwDutyStart, 10000f)
         writeFloat16(out, OFF_FOC_FW_RAMP_TIME, conf.fwRampTime, 1000f)

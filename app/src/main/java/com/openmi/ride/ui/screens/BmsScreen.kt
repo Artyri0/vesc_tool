@@ -1,6 +1,7 @@
 package com.openmi.ride.ui.screens
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -11,10 +12,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openmi.ride.MainViewModel
 
@@ -23,138 +29,256 @@ import com.openmi.ride.MainViewModel
 fun BmsScreen(vm: MainViewModel) {
     val bms by vm.ble.bms.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
-    val animSoc by animateFloatAsState(
-        targetValue = (bms.socPct / 100f).coerceIn(0f, 1f),
-        animationSpec = WavyProgressIndicatorDefaults.ProgressAnimationSpec,
-        label = "bmsSoc"
-    )
+    val motion = MaterialTheme.motionScheme
+
+    val cells = if (bms.cellsMv.isNotEmpty()) bms.cellsMv else List(10) { 0 }
+    val minMv = bms.minCellMv
+    val maxMv = bms.maxCellMv
+    val spreadMv = bms.spreadMv
+
+    // Animate all cell fill fractions smoothly with spring physics
+    val animatedFracs = cells.mapIndexed { idx, mv ->
+        val f by animateFloatAsState(
+            targetValue = ((mv - 3000) / 1200f).coerceIn(0f, 1f),
+            animationSpec = motion.defaultSpatialSpec(),
+            label = "cell$idx"
+        )
+        f
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 12.dp)
+            .padding(top = 8.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Battery & 10S BMS", style = MaterialTheme.typography.headlineMedium)
-
-        // Hero pack card with WavyProgressIndicator
+        // 1. Compact Header Summary Strip
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(22.dp),
             color = cs.surfaceContainerHigh,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    BmsMetric("Pack", String.format("%.2f V", bms.vTot))
-                    BmsMetric("Current", String.format("%.2f A", bms.current))
-                    BmsMetric("SoC", String.format("%.0f%%", bms.socPct))
-                    BmsMetric("Spread", "${bms.spreadMv} mV")
-                }
-                LinearWavyProgressIndicator(
-                    progress = { animSoc },
-                    modifier = Modifier.fillMaxWidth()
+                BmsTopBadge("PACK", String.format("%.2f V", bms.vTot), cs.onSurface)
+                BmsTopBadge("SOC", String.format("%.0f%%", bms.socPct), cs.primary)
+                BmsTopBadge("CURRENT", String.format("%.2f A", bms.current), cs.onSurface)
+                BmsTopBadge(
+                    "SPREAD",
+                    "$spreadMv mV",
+                    if (spreadMv > 20) cs.error else Color(0xFF22C55E)
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = String.format("Power %.1f W · SoH %.0f%%", bms.vTot * bms.current, bms.sohPct),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = cs.onSurfaceVariant
-                    )
-                    Text(
-                        text = String.format("T1 %.1f° · T2 %.1f°", bms.temp1C, bms.temp2C),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = cs.onSurfaceVariant
-                    )
-                }
             }
         }
 
-        // 10S cell voltage bars (3.0V - 4.2V scale)
+        // 2. VESC-Style 10S Cell Voltage Grid with Vertical 3.0..4.2 V Reference Lines
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(24.dp),
             color = cs.surfaceContainerLow,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 14.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Cell Voltages", style = MaterialTheme.typography.titleMedium)
-                    Text("3.0 V — 4.2 V", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                }
-                val cells = if (bms.cellsMv.isNotEmpty()) bms.cellsMv else List(10) { 0 }
-                val minMv = bms.minCellMv
-                cells.forEachIndexed { idx, mv ->
-                    val frac by animateFloatAsState(
-                        targetValue = ((mv - 3000) / 1200f).coerceIn(0f, 1f),
-                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                        label = "cell$idx"
-                    )
-                    val isLowest = mv > 0 && mv == minMv && bms.spreadMv > 15
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "C${idx + 1}",
-                            modifier = Modifier.width(28.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
-                            color = cs.onSurfaceVariant
-                        )
-                        Box(
+                val gridLineColor = cs.primary.copy(alpha = 0.45f)
+                val barNormalColor = Color(0xFF22C55E)
+                val barLowColor = cs.error
+                val barTrackColor = cs.surfaceContainerHighest.copy(alpha = 0.45f)
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    // Background vertical gridlines aligned to the center bar region
+                    Row(modifier = Modifier.matchParentSize()) {
+                        Spacer(Modifier.width(34.dp))
+                        Canvas(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(14.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(cs.surfaceContainerHighest)
+                                .fillMaxHeight()
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(frac)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (isLowest) cs.error else cs.primary)
-                            )
+                            val steps = 6 // 3.0, 3.2, 3.4, 3.6, 3.8, 4.0, 4.2
+                            for (i in 0..steps) {
+                                val x = size.width * (i.toFloat() / steps)
+                                drawLine(
+                                    color = gridLineColor,
+                                    start = Offset(x, 0f),
+                                    end = Offset(x, size.height),
+                                    strokeWidth = 1.dp.toPx()
+                                )
+                            }
                         }
-                        Text(
-                            text = String.format("%.3f V", mv / 1000f),
-                            modifier = Modifier.width(64.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isLowest) cs.error else cs.onSurface
-                        )
+                        Spacer(Modifier.width(70.dp))
+                    }
+
+                    // 10S Cell Rows
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        cells.forEachIndexed { idx, mv ->
+                            val frac = animatedFracs[idx]
+                            val isLowest = mv > 0 && mv == minMv && spreadMv > 15
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(24.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "C${idx + 1}",
+                                    modifier = Modifier.width(34.dp),
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isLowest) cs.error else cs.primary
+                                )
+
+                                Canvas(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(18.dp)
+                                ) {
+                                    // Subtle track
+                                    drawRoundRect(
+                                        color = barTrackColor,
+                                        size = Size(size.width, size.height),
+                                        cornerRadius = CornerRadius(4.dp.toPx())
+                                    )
+                                    // Active bar
+                                    if (frac > 0.005f) {
+                                        drawRoundRect(
+                                            color = if (isLowest) barLowColor else barNormalColor,
+                                            size = Size(size.width * frac, size.height),
+                                            cornerRadius = CornerRadius(4.dp.toPx())
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = String.format("%.3f V", mv / 1000f),
+                                    modifier = Modifier
+                                        .width(70.dp)
+                                        .padding(start = 6.dp),
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.End,
+                                    color = if (isLowest) cs.error else cs.primary
+                                )
+                            }
+                        }
                     }
                 }
+
+                Spacer(Modifier.height(8.dp))
+
+                // Bottom X-axis Voltage Scale (3.0  3.2  3.4  3.6  3.8  4.0  4.2)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "V",
+                        modifier = Modifier.width(34.dp),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = cs.primary
+                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        listOf("3.0", "3.2", "3.4", "3.6", "3.8", "4.0", "4.2").forEach { lbl ->
+                            Text(
+                                text = lbl,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = cs.primary
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(70.dp))
+                }
+            }
+        }
+
+        // 3. Full VESC-Style Monospace BMS Telemetry Table
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = cs.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                BmsTableRow("V Tot", String.format("%.2f V", bms.vTot))
+                BmsTableRow("V Charge", String.format("%.2f V", bms.vCharge))
+                BmsTableRow("I In", String.format("%.2f A", bms.current))
+                BmsTableRow("Ah Cnt", String.format("%.3f Ah", bms.ahCnt))
+                BmsTableRow("Wh Cnt", String.format("%.2f Wh", bms.whCnt))
+                BmsTableRow("Power", String.format("%.2f W", bms.powerW))
+                BmsTableRow("Temp 1", String.format("%.1f °C", bms.temp1C))
+                BmsTableRow("Temp 2", String.format("%.1f °C", bms.temp2C))
+                BmsTableRow("Temp Max", String.format("%.1f °C", bms.tempMaxCellC))
+                BmsTableRow("Humidity", String.format("%.1f %%", bms.humidityPct))
+                BmsTableRow("SoC", String.format("%.1f %%", bms.socPct))
+                BmsTableRow("SoH", String.format("%.1f %%", bms.sohPct))
+                BmsTableRow("Min / Max", String.format("%.3f / %.3f V", minMv / 1000f, maxMv / 1000f))
+                BmsTableRow("Spread", "$spreadMv mV")
             }
         }
     }
 }
 
 @Composable
-private fun BmsMetric(label: String, value: String) {
+private fun BmsTopBadge(label: String, value: String, valueColor: Color) {
     val cs = MaterialTheme.colorScheme
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace, color = cs.onSurface)
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, fontSize = 9.sp, letterSpacing = 0.8.sp, color = cs.onSurfaceVariant)
+        Text(
+            text = value,
+            fontSize = 15.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            color = valueColor
+        )
+    }
+}
+
+@Composable
+private fun BmsTableRow(label: String, value: String) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.width(120.dp),
+            fontSize = 13.sp,
+            fontFamily = FontFamily.Monospace,
+            color = cs.onSurfaceVariant
+        )
+        Text(
+            text = ":",
+            modifier = Modifier.width(16.dp),
+            fontSize = 13.sp,
+            fontFamily = FontFamily.Monospace,
+            color = cs.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            fontSize = 13.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold,
+            color = cs.onSurface
+        )
     }
 }

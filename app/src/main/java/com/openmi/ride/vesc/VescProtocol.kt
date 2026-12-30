@@ -45,16 +45,23 @@ data class VescValues(
 
 data class BmsValues(
     val vTot: Float = 0f,
+    val vCharge: Float = 0f,
     val current: Float = 0f,
+    val ahCnt: Float = 0f,
+    val whCnt: Float = 0f,
     val cellsMv: List<Int> = emptyList(),
     val temp1C: Float = 0f,
     val temp2C: Float = 0f,
+    val humidityPct: Float = 0f,
+    val tempHumC: Float = 0f,
+    val tempMaxCellC: Float = 0f,
     val socPct: Float = 0f,
     val sohPct: Float = 100f
 ) {
     val minCellMv: Int get() = cellsMv.minOrNull() ?: 0
     val maxCellMv: Int get() = cellsMv.maxOrNull() ?: 0
     val spreadMv: Int get() = if (cellsMv.isEmpty()) 0 else (maxCellMv - minCellMv)
+    val powerW: Float get() = vTot * current
 }
 
 data class DashState(
@@ -173,11 +180,11 @@ object VescProtocol {
         val bb = ByteBuffer.wrap(pl).order(ByteOrder.BIG_ENDIAN)
         bb.position(1)
         val vTot = bb.int / 1_000_000f
-        bb.int // vCharge
+        val vCharge = bb.int / 1_000_000f
         val iIn = bb.int / 1_000_000f
         bb.int // iInIc
-        bb.int // ahCnt
-        bb.int // whCnt
+        val ahCnt = bb.int / 1_000_000f
+        val whCnt = bb.int / 1_000_000f
         val cellNum = bb.get().toInt() and 0xFF
         if (cellNum <= 0 || cellNum > 24 || pl.size < 26 + cellNum * 2) return null
         val cells = ArrayList<Int>(cellNum)
@@ -190,6 +197,9 @@ object VescProtocol {
         }
         var t1 = 0f
         var t2 = 0f
+        var hum = 0f
+        var tempHum = 0f
+        var tempMaxCell = 0f
         var soc = 0f
         var soh = 100f
         if (bb.remaining() >= 1) {
@@ -197,14 +207,20 @@ object VescProtocol {
             if (tNum >= 1 && bb.remaining() >= 2) {
                 t1 = bb.short / 100f
                 for (i in 1 until tNum) {
-                    if (bb.remaining() >= 2) bb.short
+                    if (bb.remaining() >= 2) {
+                        val tv = bb.short / 100f
+                        if (i == 1) t2 = tv
+                    }
                 }
             }
-            if (bb.remaining() >= 2) t2 = bb.short / 100f
+            if (bb.remaining() >= 2) {
+                val tIc = bb.short / 100f
+                if (t2 == 0f) t2 = tIc
+            }
             if (bb.remaining() >= 6) {
-                bb.short // hum
-                bb.short // temp_hum
-                bb.short // temp_max_cell
+                hum = bb.short / 100f
+                tempHum = bb.short / 100f
+                tempMaxCell = bb.short / 100f
             }
             if (bb.remaining() >= 4) {
                 soc = bb.short / 10f
@@ -213,10 +229,16 @@ object VescProtocol {
         }
         return BmsValues(
             vTot = vTot,
+            vCharge = vCharge,
             current = iIn,
+            ahCnt = ahCnt,
+            whCnt = whCnt,
             cellsMv = cells,
             temp1C = t1,
             temp2C = t2,
+            humidityPct = hum,
+            tempHumC = tempHum,
+            tempMaxCellC = if (tempMaxCell != 0f) tempMaxCell else maxOf(t1, t2),
             socPct = soc.coerceIn(0f, 100f),
             sohPct = soh.coerceIn(0f, 100f)
         )

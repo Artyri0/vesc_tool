@@ -97,13 +97,17 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .padding(top = innerPadding.calculateTopPadding())
                     ) {
-                        // Expressive spring spatial screen transition
+                        // Expressive spring spatial screen transition (pure fade for MapView to avoid GL transform artifacts)
                         AnimatedContent(
                             targetState = selectedTab,
                             transitionSpec = {
-                                (fadeIn(motion.defaultEffectsSpec()) +
-                                    scaleIn(initialScale = 0.96f, animationSpec = motion.defaultSpatialSpec()))
-                                    .togetherWith(fadeOut(motion.fastEffectsSpec()))
+                                if (targetState == NavTab.MAP || initialState == NavTab.MAP) {
+                                    fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+                                } else {
+                                    (fadeIn(motion.defaultEffectsSpec()) +
+                                        scaleIn(initialScale = 0.96f, animationSpec = motion.defaultSpatialSpec()))
+                                        .togetherWith(fadeOut(motion.fastEffectsSpec()))
+                                }
                             },
                             label = "navTab"
                         ) { tab ->

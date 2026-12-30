@@ -30,10 +30,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openmi.ride.MainViewModel
 import com.openmi.ride.location.HeatMetric
 import com.openmi.ride.location.RidePoint
+import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
@@ -90,19 +92,46 @@ fun Map3DScreen(vm: MainViewModel) {
     }
 
     DisposableEffect(lifecycleOwner, mapView) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> mapView?.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView?.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView?.onPause()
-                Lifecycle.Event.ON_STOP -> mapView?.onStop()
-                else -> {}
+        val mv = mapView
+        if (mv == null) {
+            onDispose { }
+        } else {
+            var started = false
+            var resumed = false
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                mv.onStart()
+                started = true
             }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView?.onDestroy()
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                mv.onResume()
+                resumed = true
+            }
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> if (!started) {
+                        mv.onStart(); started = true
+                    }
+                    Lifecycle.Event.ON_RESUME -> if (!resumed) {
+                        mv.onResume(); resumed = true
+                    }
+                    Lifecycle.Event.ON_PAUSE -> if (resumed) {
+                        mv.onPause(); resumed = false
+                    }
+                    Lifecycle.Event.ON_STOP -> if (started) {
+                        mv.onStop(); started = false
+                    }
+                    else -> {}
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                styleReady = false
+                mapLibre = null
+                if (resumed) mv.onPause()
+                if (started) mv.onStop()
+                mv.onDestroy()
+            }
         }
     }
 
@@ -116,6 +145,7 @@ fun Map3DScreen(vm: MainViewModel) {
             "https://tiles.openfreemap.org/styles/liberty"
         }
         map.setStyle(Style.Builder().fromUri(styleUrl)) { style ->
+            if (!style.isFullyLoaded) return@setStyle
             ensureOverlays(style)
             styleReady = true
             updateRouteLayer(style, points, metric)
@@ -135,7 +165,7 @@ fun Map3DScreen(vm: MainViewModel) {
     // Update heatmap GeoJSON whenever points or metric changes
     LaunchedEffect(points, metric, styleReady) {
         val style = mapLibre?.style ?: return@LaunchedEffect
-        if (styleReady) {
+        if (styleReady && style.isFullyLoaded) {
             updateRouteLayer(style, points, metric)
         }
     }
@@ -144,7 +174,7 @@ fun Map3DScreen(vm: MainViewModel) {
     LaunchedEffect(gps.lat, gps.lon, gps.hasFix, followGps, styleReady) {
         val map = mapLibre ?: return@LaunchedEffect
         val style = map.style
-        if (styleReady && style != null && gps.hasFix) {
+        if (styleReady && style != null && style.isFullyLoaded && gps.hasFix) {
             updateGpsDot(style, gps.lat, gps.lon)
             if (followGps) {
                 val cam = CameraPosition.Builder(map.cameraPosition)
@@ -163,10 +193,10 @@ fun Map3DScreen(vm: MainViewModel) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                MapView(ctx).apply {
+                MapLibre.getInstance(ctx)
+                val opts = MapLibreMapOptions.createFromAttributes(ctx).textureMode(true)
+                MapView(ctx, opts).apply {
                     onCreate(null)
-                    onStart()
-                    onResume()
                     getMapAsync { map ->
                         map.uiSettings.isRotateGesturesEnabled = true
                         map.uiSettings.isTiltGesturesEnabled = true
@@ -174,7 +204,7 @@ fun Map3DScreen(vm: MainViewModel) {
                         map.cameraPosition = CameraPosition.Builder()
                             .target(LatLng(gps.lat, gps.lon))
                             .zoom(16.0)
-                            .tilt(45.0)
+                            .tilt(if (tilt3D) 45.0 else 0.0)
                             .build()
                         map.addOnMoveListener(object : MapLibreMap.OnMoveListener {
                             override fun onMoveBegin(detector: org.maplibre.android.gestures.MoveGestureDetector) {

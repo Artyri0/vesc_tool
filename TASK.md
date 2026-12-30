@@ -29,3 +29,11 @@
   - [ ] **Firmware / OTA** (прошивка `.xpkg` `XESC`/`XDAS` + FW/HW/UUID) + **Terminal**
 - [x] Собрать APK через GitHub Actions (`run 527848...`, 3m06s, `OpenMi_Ride_1.0.0.apk` 25.3 МБ в релизе `v1.0.0-openmi-kotlin`) и подготовить `HANDOFF_CONTEXT.md` для следующего агента
 - [ ] Проверить на живом `Pixel 7` (`34221FDH2001PP`) по ADB + допилить полную OTA-заливку `.xpkg`, Room-историю поездок и мастер детекта Холлов
+
+
+## Профессиональная переработка UI (VESC RT Gauges + BMS Grid + Полные Motor/App Cfg) + фикс краша Map3D на Pixel 7 (2026-12-31)
+- [ ] Снять точный стектрейс краша `Map3DScreen` с Pixel 7 по `adb logcat` и починить на 100%
+- [ ] Переделать **RT Data** экран: настоящая многошкальная приборка VESC Tool в стиле Android / Material 3 Expressive (`Current A`, `Power W`, `Duty %` сверху; большой `SPEED` + `BATTERY % / KM RANGE` в центре; `TEMP ESC`, `CONSUMP. Wh/km + AVG`, `TEMP MOTOR` снизу; `ODOMETER / TRIP / UP-TIME` + GPS скорость) с живыми стрелками и делениями на `Canvas`
+- [ ] Переделать **BMS** экран в стиле Android M3 Expressive по образцу VESC Tool: вертикальная сетка `3.0 / 3.2 / 3.4 / 3.6 / 3.8 / 4.0 / 4.2 V`, 10 банок `C1..C10` с точными `3.463 V` справа, и полная таблица внизу (`V Tot`, `V Charge`, `I In`, `Ah Cnt`, `Wh Cnt`, `Power`, `Temp1`, `Temp2`, `Temp Max`, `SoC`, `SoH`, `Spread mV`)
+- [ ] Переделать **Motor Cfg** и **App Cfg** без халтуры: выбор категорий (Dropdown, как в VESC Tool), точные поля ввода `-/+` + ввод числа с клавиатуры + кнопки `Current / Default / Help`, enum-выпадашки (`Motor Type`, `Sensor Mode`, `APP to Use`, `ADC Ctrl Type`), полная таблица Холлов `[0..7]` с редактированием
+- [ ] Собрать APK, установить на Pixel 7 через `adb install -r`, открыть КАЖДУЮ вкладку (включая Map 3D!) и проверить живыми скриншотами через `adb screencap` + отсутствие крашей в `logcat`
