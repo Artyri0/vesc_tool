@@ -278,79 +278,73 @@ Item {
         }
     }
 
-    // Right map controls: native clickable Buttons (z: 10, clear Russian/universal labels)
+    // Right map controls: explicit solid dark backgrounds (100% readable on light OSM & Dark)
     ColumnLayout {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         anchors.rightMargin: 8
-        spacing: 4
+        spacing: 6
         z: 10
 
         Button {
-            Layout.preferredWidth: 52
-            Layout.preferredHeight: 40
+            Layout.preferredWidth: 50
+            Layout.preferredHeight: 38
             text: "+"
-            font.pixelSize: 18
             padding: 0
-            Material.background: "#EB262626"
-            Material.foreground: "#FFFFFF"
+            background: Rectangle { radius: 4; color: parent.down ? "#3A3A3A" : "#EE262626"; border.color: "#555555"; border.width: 1 }
+            contentItem: Text { text: parent.text; color: "#FFFFFF"; font.pixelSize: 18; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
             onClicked: routeMap.zoomAt(1.0, routeMap.width * 0.5, routeMap.height * 0.5)
         }
 
         Button {
-            Layout.preferredWidth: 52
-            Layout.preferredHeight: 40
+            Layout.preferredWidth: 50
+            Layout.preferredHeight: 38
             text: "-"
-            font.pixelSize: 18
             padding: 0
-            Material.background: "#EB262626"
-            Material.foreground: "#FFFFFF"
+            background: Rectangle { radius: 4; color: parent.down ? "#3A3A3A" : "#EE262626"; border.color: "#555555"; border.width: 1 }
+            contentItem: Text { text: parent.text; color: "#FFFFFF"; font.pixelSize: 18; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
             onClicked: routeMap.zoomAt(-1.0, routeMap.width * 0.5, routeMap.height * 0.5)
         }
 
         Button {
-            Layout.preferredWidth: 52
-            Layout.preferredHeight: 40
+            Layout.preferredWidth: 50
+            Layout.preferredHeight: 38
             text: "GPS"
-            font.pixelSize: 11
             padding: 0
-            Material.background: routeMap.followGps ? vescAccent : "#EB262626"
-            Material.foreground: "#FFFFFF"
+            background: Rectangle { radius: 4; color: routeMap.followGps ? vescAccent : (parent.down ? "#3A3A3A" : "#EE262626"); border.color: routeMap.followGps ? vescAccent : "#555555"; border.width: 1 }
+            contentItem: Text { text: parent.text; color: "#FFFFFF"; font.pixelSize: 11; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
             onClicked: routeMap.centerOnGps()
         }
 
         Button {
-            Layout.preferredWidth: 52
-            Layout.preferredHeight: 40
+            Layout.preferredWidth: 50
+            Layout.preferredHeight: 38
             text: routeMap.autoRotate ? "Курс" : "N"
-            font.pixelSize: 11
             padding: 0
-            Material.background: routeMap.autoRotate ? vescAccent : "#EB262626"
-            Material.foreground: "#FFFFFF"
+            background: Rectangle { radius: 4; color: routeMap.autoRotate ? vescAccent : (parent.down ? "#3A3A3A" : "#EE262626"); border.color: routeMap.autoRotate ? vescAccent : "#555555"; border.width: 1 }
+            contentItem: Text { text: parent.text; color: "#FFFFFF"; font.pixelSize: 11; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
             onClicked: routeMap.resetNorth()
         }
 
         Button {
-            Layout.preferredWidth: 52
-            Layout.preferredHeight: 40
+            Layout.preferredWidth: 50
+            Layout.preferredHeight: 38
             visible: routeMap.pointCount > 0
             text: "Весь"
-            font.pixelSize: 11
             padding: 0
-            Material.background: "#EB262626"
-            Material.foreground: "#FFFFFF"
+            background: Rectangle { radius: 4; color: parent.down ? "#3A3A3A" : "#EE262626"; border.color: "#555555"; border.width: 1 }
+            contentItem: Text { text: parent.text; color: "#FFFFFF"; font.pixelSize: 11; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
             onClicked: routeMap.fitTrack()
         }
 
         Button {
-            Layout.preferredWidth: 52
-            Layout.preferredHeight: 40
+            Layout.preferredWidth: 50
+            Layout.preferredHeight: 38
             visible: routeMap.pointCount > 0
             text: "Очист"
-            font.pixelSize: 10
             padding: 0
-            Material.background: "#EB3A2222"
-            Material.foreground: "#FF8A80"
+            background: Rectangle { radius: 4; color: parent.down ? "#5A2222" : "#EE3A1E1E"; border.color: "#AA4444"; border.width: 1 }
+            contentItem: Text { text: parent.text; color: "#FF8A80"; font.pixelSize: 10; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
             onClicked: routeMap.clearTrack()
         }
     }
@@ -446,10 +440,10 @@ Item {
 
                 Button {
                     Layout.fillWidth: true
+                    Layout.preferredHeight: 38
                     text: routeMap.recording ? "Стоп запись" : "Запись"
-                    highlighted: true
-                    Material.background: routeMap.recording ? vescRed : vescAccent
-                    Material.foreground: "#FFFFFF"
+                    background: Rectangle { radius: 4; color: routeMap.recording ? vescRed : vescAccent }
+                    contentItem: Text { text: parent.text; color: "#FFFFFF"; font.pixelSize: 13; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     onClicked: {
                         if (!routeMap.recording) {
                             if (VescIf.isPortConnected() && !VescIf.isRtLogOpen()) {
@@ -475,9 +469,10 @@ Item {
 
                 Button {
                     Layout.fillWidth: true
+                    Layout.preferredHeight: 38
                     text: "Открыть CSV"
-                    Material.background: "#383838"
-                    Material.foreground: "#FFFFFF"
+                    background: Rectangle { radius: 4; color: parent.down ? "#4A4A4A" : "#3A3A3A"; border.color: "#555555"; border.width: 1 }
+                    contentItem: Text { text: parent.text; color: "#FFFFFF"; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     onClicked: {
                         if (Utility.requestFilePermission()) {
                             csvPicker.folder = mapPage.logFolder

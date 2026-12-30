@@ -21,6 +21,11 @@
 #include <algorithm>
 #include <cmath>
 
+#ifdef Q_OS_ANDROID
+#include <QtAndroid>
+#include <QAndroidJniObject>
+#endif
+
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -45,10 +50,19 @@ RouteMapItem::RouteMapItem(QQuickItem *parent)
     QDir().mkpath(mCacheDir);
 
     connect(&mNet, &QNetworkAccessManager::finished, this, &RouteMapItem::onTileReply);
+    connect(&mGpsPollTimer, &QTimer::timeout, this, &RouteMapItem::onGpsPollTick);
+    mGpsPollTimer.setInterval(250);
 }
 
 RouteMapItem::~RouteMapItem()
 {
+    mGpsPollTimer.stop();
+#ifdef Q_OS_ANDROID
+    QAndroidJniObject::callStaticMethod<void>(
+        "com/vedder/vesc/Utils", "stopNativeGps",
+        "(Landroid/content/Context;)V",
+        QtAndroid::androidActivity().object());
+#endif
 #ifdef HAS_POS
     if (mPosSource) {
         mPosSource->stopUpdates();
@@ -280,169 +294,220 @@ void RouteMapItem::setStatus(const QString &msg)
     }
 }
 
+void RouteMapItem::processFix(double lat, double lon, double speedMs, bool hasSpeed,
+                              double bearingDeg, bool hasBearing, double accM, bool isGps)
+{
+    if (std::abs(lat) < 0.0001 && std::abs(lon) < 0.0001) {
+        return;
+    }
+
+    qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+
+    // If we recently had satellite GPS (<= 25 m), ignore coarse network fixes (> 40 m)
+    if (isGps && accM <= 25.0) {
+        mLastHighAccMs = nowMs;
+    } else if (!isGps && mLastHighAccMs > 0 && (nowMs - mLastHighAccMs) < 12000 && accM > 40.0) {
+        return;
+    }
+
+    double movedM = mHasGpsFix ? haversineMeters(mGpsLat, mGpsLon, lat, lon) : 0.0;
+    double rawSpdKmh = -1.0;
+
+    // 1. Prefer true satellite Doppler speed from Android Location.getSpeed()
+    if (hasSpeed && accM <= 45.0 && !std::isnan(speedMs) && speedMs >= 0.0 && speedMs <= 28.0) {
+        rawSpdKmh = speedMs * 3.6;
+    } else if (isGps && accM <= 25.0 && mHasGpsFix && mLastGpsMs > 0) {
+        // 2. Safe displacement fallback ONLY for crisp GPS fixes (never network jumps!)
+        double dtSec = (nowMs - mLastGpsMs) / 1000.0;
+        if (dtSec >= 0.4 && dtSec <= 4.0 && movedM < 45.0) {
+            rawSpdKmh = (movedM >= 1.5) ? ((movedM / dtSec) * 3.6) : 0.0;
+        }
+    }
+
+    if (rawSpdKmh >= 0.0) {
+        rawSpdKmh = clampDouble(rawSpdKmh, 0.0, 90.0);
+        if (rawSpdKmh < 0.8) {
+            mGpsSpeedKmh = 0.0;
+        } else if (!mHasGpsFix || mGpsSpeedKmh < 0.5) {
+            mGpsSpeedKmh = rawSpdKmh;
+        } else {
+            mGpsSpeedKmh = 0.65 * rawSpdKmh + 0.35 * mGpsSpeedKmh;
+        }
+    } else if (!isGps && accM > 45.0) {
+        mGpsSpeedKmh = 0.0;
+    }
+
+    // Heading
+    if (hasBearing && mGpsSpeedKmh > 2.5 && !std::isnan(bearingDeg)) {
+        mGpsHeadingDeg = normalizeAngle(bearingDeg);
+        mHasHeading = true;
+    } else if (mHasGpsFix && isGps && accM <= 30.0 && movedM >= 3.0 && movedM < 100.0) {
+        mGpsHeadingDeg = bearingBetween(mGpsLat, mGpsLon, lat, lon);
+        mHasHeading = true;
+    }
+
+    bool firstFix = !mHasGpsFix;
+    mHasGpsFix = true;
+    mGpsLat = lat;
+    mGpsLon = lon;
+    mGpsAccM = accM;
+    mGpsIsSat = isGps;
+    mLastGpsMs = nowMs;
+    emit gpsChanged();
+
+    if (firstFix || mFollowGps) {
+        mCenterLat = lat;
+        mCenterLon = lon;
+        if (firstFix && mZoom < 16.5) {
+            mZoom = 17.0;
+        }
+    }
+    if (mAutoRotate && mHasHeading) {
+        mBearingDeg = mGpsHeadingDeg;
+        emit bearingChanged();
+    }
+
+    // TripRecordingManager.kt proven rules:
+    // - discard coarse fixes (> 45 m) from route polyline
+    // - anti-spiderweb: skip recording while stationary (ESC < 1.0 km/h & GPS < 1.5 km/h)
+    // - step >= 3.0 m, reject jumps > 100.0 m
+    if (mRecording && accM <= 45.0) {
+        bool stationary = mHasLiveTelemetry && (mLastSampleSpeed < 1.0) && (mGpsSpeedKmh < 1.5);
+        if (!stationary || mPoints.isEmpty()) {
+            bool accept = mPoints.isEmpty();
+            double segDist = 0.0;
+            if (!accept) {
+                segDist = haversineMeters(mPoints.last().lat, mPoints.last().lon, lat, lon);
+                accept = (segDist >= 3.0 && segDist <= 100.0);
+            }
+            if (accept) {
+                RouteTrackPoint pt;
+                pt.lat = lat;
+                pt.lon = lon;
+                pt.gpsSpeedKmh = mGpsSpeedKmh;
+                pt.speedKmh = (mHasLiveTelemetry && mLastSampleSpeed > 0.5) ? mLastSampleSpeed : mGpsSpeedKmh;
+                pt.vIn = mHasLiveTelemetry ? mLastSampleVIn : 0.0;
+                pt.currentIn = mHasLiveTelemetry ? mLastSampleIIn : 0.0;
+                pt.powerW = std::max(0.0, pt.vIn * pt.currentIn);
+                pt.tempMos = mHasLiveTelemetry ? mLastSampleTMos : 0.0;
+                if (mHasLiveTelemetry) {
+                    if (mLiveBaseWh < 0.0) mLiveBaseWh = mLastSampleWh;
+                    pt.whUsed = std::max(0.0, mLastSampleWh - mLiveBaseWh);
+                }
+                pt.distM = mPoints.isEmpty() ? 0.0 : (mPoints.last().distM + segDist);
+
+                pt.whPerKm = 0.0;
+                for (int k = mPoints.size() - 1; k >= 0; --k) {
+                    double dM = pt.distM - mPoints[k].distM;
+                    if (dM >= 40.0) {
+                        double dWh = pt.whUsed - mPoints[k].whUsed;
+                        pt.whPerKm = clampDouble(dWh / (dM / 1000.0), 0.0, 60.0);
+                        break;
+                    }
+                }
+
+                mPoints.append(pt);
+                recomputeStats();
+                setStatus(QStringLiteral("Запись · %1 тчк (±%2 м)").arg(mPoints.size()).arg(int(std::round(mGpsAccM))));
+            }
+        }
+    } else if (!mRecording && mPoints.isEmpty()) {
+        setStatus(QStringLiteral("%1 ±%2 м").arg(isGps ? QStringLiteral("GPS") : QStringLiteral("Сеть")).arg(int(std::round(mGpsAccM))));
+    }
+
+    update();
+}
+
+void RouteMapItem::onGpsPollTick()
+{
+    // Auto-zero GPS speed if no fresh fix for > 4 seconds (prevents frozen speed!)
+    if (mHasGpsFix && mGpsSpeedKmh > 0.0 && mLastGpsMs > 0) {
+        if ((QDateTime::currentMSecsSinceEpoch() - mLastGpsMs) > 4000) {
+            mGpsSpeedKmh = 0.0;
+            emit gpsChanged();
+        }
+    }
+
+#ifdef Q_OS_ANDROID
+    QAndroidJniObject jstr = QAndroidJniObject::callStaticObjectMethod(
+        "com/vedder/vesc/Utils", "getNativeGpsData", "()Ljava/lang/String;");
+    if (!jstr.isValid()) return;
+    QString s = jstr.toString();
+    if (s.isEmpty()) return;
+
+    QStringList parts = s.split(';');
+    if (parts.size() < 10) return;
+
+    qint64 seq = parts[0].toLongLong();
+    if (seq <= mLastNativeSeq) return;
+    mLastNativeSeq = seq;
+
+    double lat = parts[1].toDouble();
+    double lon = parts[2].toDouble();
+    double spd = parts[3].toDouble();
+    bool hasSpd = (parts[4].toInt() != 0);
+    double brg = parts[5].toDouble();
+    bool hasBrg = (parts[6].toInt() != 0);
+    double acc = parts[7].toDouble();
+    bool isGps = (parts[8].toInt() != 0);
+
+    processFix(lat, lon, spd, hasSpd, brg, hasBrg, acc, isGps);
+#endif
+}
+
 void RouteMapItem::startGps(bool enable)
 {
-#ifdef HAS_POS
+#ifdef Q_OS_ANDROID
+    if (enable) {
+        QAndroidJniObject::callStaticMethod<void>(
+            "com/vedder/vesc/Utils", "startNativeGps",
+            "(Landroid/content/Context;)V",
+            QtAndroid::androidActivity().object());
+        if (!mGpsPollTimer.isActive()) {
+            mGpsPollTimer.start();
+        }
+        if (!mHasGpsFix) {
+            setStatus(QStringLiteral("Поиск GPS..."));
+        }
+    } else if (!mRecording) {
+        mGpsPollTimer.stop();
+        QAndroidJniObject::callStaticMethod<void>(
+            "com/vedder/vesc/Utils", "stopNativeGps",
+            "(Landroid/content/Context;)V",
+            QtAndroid::androidActivity().object());
+    }
+#elif defined(HAS_POS)
     if (enable) {
         if (!mPosSource) {
             mPosSource = QGeoPositionInfoSource::createDefaultSource(this);
             if (mPosSource) {
                 mPosSource->setPreferredPositioningMethods(QGeoPositionInfoSource::AllPositioningMethods);
-
-                auto handlePos = [this](const QGeoPositionInfo &info) {
-                    if (!info.isValid() || !info.coordinate().isValid()) {
-                        return;
-                    }
-                    double lat = info.coordinate().latitude();
-                    double lon = info.coordinate().longitude();
-                    if (std::abs(lat) < 0.0001 && std::abs(lon) < 0.0001) {
-                        return;
-                    }
-
-                    qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-                    double acc = 50.0;
-                    if (info.hasAttribute(QGeoPositionInfo::HorizontalAccuracy)) {
-                        acc = info.attribute(QGeoPositionInfo::HorizontalAccuracy);
-                    }
-
-                    // If we recently had crisp satellite GPS (<= 25 m), ignore coarse network fixes (> 40 m)
-                    if (acc <= 25.0) {
-                        mLastHighAccMs = nowMs;
-                    } else if (mLastHighAccMs > 0 && (nowMs - mLastHighAccMs) < 12000 && acc > 40.0) {
-                        return;
-                    }
-
-                    double rawSpdKmh = -1.0;
-                    if (info.hasAttribute(QGeoPositionInfo::GroundSpeed)) {
-                        double gs = info.attribute(QGeoPositionInfo::GroundSpeed);
-                        if (!std::isnan(gs) && gs >= 0.0 && gs < 55.0) {
-                            rawSpdKmh = gs * 3.6;
-                        }
-                    }
-
-                    double movedM = mHasGpsFix ? haversineMeters(mGpsLat, mGpsLon, lat, lon) : 0.0;
-                    if (rawSpdKmh < 0.0 && mHasGpsFix && mLastGpsMs > 0) {
-                        double dtSec = (nowMs - mLastGpsMs) / 1000.0;
-                        if (dtSec >= 0.25 && dtSec <= 6.0) {
-                            rawSpdKmh = (movedM > 1.5 && movedM < 200.0) ? ((movedM / dtSec) * 3.6) : 0.0;
-                        }
-                    }
-
-                    if (rawSpdKmh >= 0.0) {
-                        if (rawSpdKmh < 0.7) {
-                            mGpsSpeedKmh = 0.0;
-                        } else if (!mHasGpsFix || mGpsSpeedKmh < 0.5) {
-                            mGpsSpeedKmh = rawSpdKmh;
-                        } else {
-                            mGpsSpeedKmh = 0.6 * rawSpdKmh + 0.4 * mGpsSpeedKmh;
-                        }
-                    }
-
-                    // Update heading from GPS bearing or movement vector
-                    if (info.hasAttribute(QGeoPositionInfo::Direction) && mGpsSpeedKmh > 2.5) {
-                        double dir = info.attribute(QGeoPositionInfo::Direction);
-                        if (!std::isnan(dir)) {
-                            mGpsHeadingDeg = normalizeAngle(dir);
-                            mHasHeading = true;
-                        }
-                    } else if (mHasGpsFix && movedM >= 3.0 && movedM < 150.0) {
-                        mGpsHeadingDeg = bearingBetween(mGpsLat, mGpsLon, lat, lon);
-                        mHasHeading = true;
-                    }
-
-                    bool firstFix = !mHasGpsFix;
-                    mHasGpsFix = true;
-                    mGpsLat = lat;
-                    mGpsLon = lon;
-                    mGpsAccM = acc;
-                    mLastGpsMs = nowMs;
-                    emit gpsChanged();
-
-                    if (firstFix || mFollowGps) {
-                        mCenterLat = lat;
-                        mCenterLon = lon;
-                        if (firstFix && mZoom < 16.5) {
-                            mZoom = 17.0;
-                        }
-                    }
-                    if (mAutoRotate && mHasHeading) {
-                        mBearingDeg = mGpsHeadingDeg;
-                        emit bearingChanged();
-                    }
-
-                    // XiaomiScooterBase-style recording: NEVER drop points due to ±40..100m accuracy,
-                    // only filter micro-jitter (< 2 m) and huge teleport jumps (>= 200 m).
-                    if (mRecording) {
-                        bool accept = mPoints.isEmpty();
-                        double segDist = 0.0;
-                        if (!accept) {
-                            segDist = haversineMeters(mPoints.last().lat, mPoints.last().lon, lat, lon);
-                            accept = (segDist >= 2.0 && segDist < 200.0);
-                        }
-                        if (accept) {
-                            RouteTrackPoint pt;
-                            pt.lat = lat;
-                            pt.lon = lon;
-                            pt.gpsSpeedKmh = mGpsSpeedKmh;
-                            pt.speedKmh = (mHasLiveTelemetry && mLastSampleSpeed > 0.5) ? mLastSampleSpeed : mGpsSpeedKmh;
-                            pt.vIn = mHasLiveTelemetry ? mLastSampleVIn : 0.0;
-                            pt.currentIn = mHasLiveTelemetry ? mLastSampleIIn : 0.0;
-                            pt.powerW = std::max(0.0, pt.vIn * pt.currentIn);
-                            pt.tempMos = mHasLiveTelemetry ? mLastSampleTMos : 0.0;
-                            if (mHasLiveTelemetry) {
-                                if (mLiveBaseWh < 0.0) mLiveBaseWh = mLastSampleWh;
-                                pt.whUsed = std::max(0.0, mLastSampleWh - mLiveBaseWh);
-                            }
-                            pt.distM = mPoints.isEmpty() ? 0.0 : (mPoints.last().distM + segDist);
-
-                            pt.whPerKm = 0.0;
-                            for (int k = mPoints.size() - 1; k >= 0; --k) {
-                                double dM = pt.distM - mPoints[k].distM;
-                                if (dM >= 40.0) {
-                                    double dWh = pt.whUsed - mPoints[k].whUsed;
-                                    pt.whPerKm = clampDouble(dWh / (dM / 1000.0), 0.0, 60.0);
-                                    break;
-                                }
-                            }
-
-                            mPoints.append(pt);
-                            recomputeStats();
-                            setStatus(QStringLiteral("Запись · %1 тчк (±%2 м)").arg(mPoints.size()).arg(int(std::round(mGpsAccM))));
-                        }
-                    } else if (mPoints.isEmpty()) {
-                        setStatus(QStringLiteral("GPS ±%1 м").arg(int(std::round(mGpsAccM))));
-                    }
-
-                    update();
-                };
-
-                connect(mPosSource, &QGeoPositionInfoSource::positionUpdated, this, handlePos);
-
-                QGeoPositionInfo lastKnown = mPosSource->lastKnownPosition(false);
-                if (lastKnown.isValid() && lastKnown.coordinate().isValid()) {
-                    handlePos(lastKnown);
-                }
-
+                connect(mPosSource, &QGeoPositionInfoSource::positionUpdated,
+                        this, [this](const QGeoPositionInfo &info) {
+                    if (!info.isValid() || !info.coordinate().isValid()) return;
+                    bool hasSpd = info.hasAttribute(QGeoPositionInfo::GroundSpeed);
+                    double spd = hasSpd ? info.attribute(QGeoPositionInfo::GroundSpeed) : 0.0;
+                    bool hasBrg = info.hasAttribute(QGeoPositionInfo::Direction);
+                    double brg = hasBrg ? info.attribute(QGeoPositionInfo::Direction) : 0.0;
+                    double acc = info.hasAttribute(QGeoPositionInfo::HorizontalAccuracy)
+                                     ? info.attribute(QGeoPositionInfo::HorizontalAccuracy) : 25.0;
+                    processFix(info.coordinate().latitude(), info.coordinate().longitude(),
+                               spd, hasSpd, brg, hasBrg, acc, acc <= 30.0);
+                });
                 mPosSource->setUpdateInterval(500);
                 mPosSource->startUpdates();
-                mPosSource->requestUpdate(5000);
-                if (!mHasGpsFix) {
-                    setStatus(QStringLiteral("Поиск GPS..."));
-                }
-            } else {
-                setStatus(QStringLiteral("GPS недоступен"));
             }
         } else {
             mPosSource->startUpdates();
         }
-    } else {
-        if (mPosSource && !mRecording) {
-            mPosSource->stopUpdates();
-        }
+        if (!mGpsPollTimer.isActive()) mGpsPollTimer.start();
+    } else if (!mRecording) {
+        mGpsPollTimer.stop();
+        if (mPosSource) mPosSource->stopUpdates();
     }
 #else
     Q_UNUSED(enable)
-    setStatus(QStringLiteral("GPS отключён в сборке"));
+    setStatus(QStringLiteral("GPS отключён"));
 #endif
 }
 

@@ -21,6 +21,7 @@
 #include <QPixmap>
 #include <QDateTime>
 #include <QString>
+#include <QTimer>
 
 #ifdef HAS_POS
 #include <QGeoPositionInfoSource>
@@ -133,8 +134,11 @@ signals:
 
 private slots:
     void onTileReply(QNetworkReply *reply);
+    void onGpsPollTick();
 
 private:
+    void processFix(double lat, double lon, double speedMs, bool hasSpeed,
+                    double bearingDeg, bool hasBearing, double accM, bool isGps);
     static double lonToTileX(double lon, double zoom);
     static double latToTileY(double lat, double zoom);
     static double tileXToLon(double tx, double zoom);
@@ -177,8 +181,11 @@ private:
     double mGpsHeadingDeg = 0.0;
     bool mHasHeading = false;
     double mGpsAccM = 0.0;
+    bool mGpsIsSat = false;
     qint64 mLastGpsMs = 0;
     qint64 mLastHighAccMs = 0;
+    qint64 mLastNativeSeq = 0;
+    QTimer mGpsPollTimer;
 
     double mLiveBaseWh = -1.0;
     double mLastSampleSpeed = 0.0;

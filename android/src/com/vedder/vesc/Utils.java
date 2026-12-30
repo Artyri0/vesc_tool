@@ -27,12 +27,140 @@ import android.provider.Settings;
 import android.os.Build;
 import android.text.TextUtils;
 import android.provider.Settings.SettingNotFoundException;
+import android.location.Location;
+import android.location.LocationListener;
 import android.location.LocationManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class Utils
 {
+    private static final Object sGpsLock = new Object();
+    private static LocationManager sLocMgr = null;
+    private static LocationListener sGpsListener = null;
+    private static LocationListener sNetListener = null;
+    private static boolean sGpsActive = false;
+
+    private static long sSeq = 0;
+    private static double sLat = 0.0;
+    private static double sLon = 0.0;
+    private static float sSpeedMs = 0.0f;
+    private static boolean sHasSpeed = false;
+    private static float sBearing = 0.0f;
+    private static boolean sHasBearing = false;
+    private static float sAccM = 999.0f;
+    private static boolean sIsGps = false;
+    private static long sFixTimeMs = 0;
+    private static long sLastGpsFixMs = 0;
+
+    private static void updateFix(Location loc, boolean fromGps) {
+        if (loc == null) return;
+        long now = System.currentTimeMillis();
+        synchronized (sGpsLock) {
+            if (!fromGps && sLastGpsFixMs > 0 && (now - sLastGpsFixMs) < 12000L) {
+                return;
+            }
+            sLat = loc.getLatitude();
+            sLon = loc.getLongitude();
+            sHasSpeed = loc.hasSpeed();
+            sSpeedMs = sHasSpeed ? loc.getSpeed() : 0.0f;
+            sHasBearing = loc.hasBearing();
+            sBearing = sHasBearing ? loc.getBearing() : 0.0f;
+            sAccM = loc.hasAccuracy() ? loc.getAccuracy() : 50.0f;
+            sIsGps = fromGps;
+            sFixTimeMs = now;
+            if (fromGps) {
+                sLastGpsFixMs = now;
+            }
+            sSeq++;
+        }
+    }
+
+    public static void startNativeGps(final Context ctx) {
+        if (ctx == null) return;
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (sGpsActive) return;
+                    sLocMgr = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+                    if (sLocMgr == null) return;
+
+                    sGpsListener = new LocationListener() {
+                        @Override public void onLocationChanged(Location loc) { updateFix(loc, true); }
+                        @Override public void onStatusChanged(String p, int s, Bundle e) {}
+                        @Override public void onProviderEnabled(String p) {}
+                        @Override public void onProviderDisabled(String p) {}
+                    };
+                    sNetListener = new LocationListener() {
+                        @Override public void onLocationChanged(Location loc) { updateFix(loc, false); }
+                        @Override public void onStatusChanged(String p, int s, Bundle e) {}
+                        @Override public void onProviderEnabled(String p) {}
+                        @Override public void onProviderDisabled(String p) {}
+                    };
+
+                    try {
+                        Location lastGps = sLocMgr.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+                        if (lastGps != null) {
+                            updateFix(lastGps, true);
+                        } else {
+                            Location lastNet = sLocMgr.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+                            if (lastNet != null) updateFix(lastNet, false);
+                        }
+                    } catch (SecurityException se) {
+                        // Ignore if permission not yet granted
+                    }
+
+                    try {
+                        if (sLocMgr.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                            sLocMgr.requestLocationUpdates(LocationManager.GPS_PROVIDER, 500L, 0.0f, sGpsListener, Looper.getMainLooper());
+                        }
+                    } catch (Exception e) { e.printStackTrace(); }
+
+                    try {
+                        if (sLocMgr.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                            sLocMgr.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 5.0f, sNetListener, Looper.getMainLooper());
+                        }
+                    } catch (Exception e) { e.printStackTrace(); }
+
+                    sGpsActive = true;
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+        });
+    }
+
+    public static void stopNativeGps(final Context ctx) {
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (sLocMgr != null) {
+                        if (sGpsListener != null) sLocMgr.removeUpdates(sGpsListener);
+                        if (sNetListener != null) sLocMgr.removeUpdates(sNetListener);
+                    }
+                    sGpsActive = false;
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+        });
+    }
+
+    public static String getNativeGpsData() {
+        synchronized (sGpsLock) {
+            if (sSeq == 0) return "";
+            long ageMs = Math.max(0L, System.currentTimeMillis() - sFixTimeMs);
+            return String.format(Locale.US, "%d;%.7f;%.7f;%.3f;%d;%.2f;%d;%.1f;%d;%d",
+                    sSeq, sLat, sLon, sSpeedMs, sHasSpeed ? 1 : 0,
+                    sBearing, sHasBearing ? 1 : 0, sAccM, sIsGps ? 1 : 0, ageMs);
+        }
+    }
     public static void startVForegroundService(Context ctx) {
         try {
             Intent intent = new Intent(ctx, VForegroundService.class);
