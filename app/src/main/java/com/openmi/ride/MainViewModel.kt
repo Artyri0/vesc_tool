@@ -11,6 +11,7 @@ import com.openmi.ride.data.UserPrefsRepository
 import com.openmi.ride.location.HeatMetric
 import com.openmi.ride.location.RideTracker
 import com.openmi.ride.ui.theme.AccentPreset
+import com.openmi.ride.ui.screens.TripCounter
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.io.File
@@ -39,11 +40,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
     val startTimeMs: Long = System.currentTimeMillis()
+    private val _tripKm = MutableStateFlow(0f)
+    val tripKm = _tripKm.asStateFlow()
 
     init {
         viewModelScope.launch {
+            val trip = TripCounter()
             ble.values.collect { v ->
                 tracker.updateTelemetry(v)
+                if (v.timestampMs > 0L) _tripKm.value = trip.record(v.distanceKm)
             }
         }
     }

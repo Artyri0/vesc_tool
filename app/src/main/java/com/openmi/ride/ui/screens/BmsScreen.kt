@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -26,24 +27,23 @@ import com.openmi.ride.MainViewModel
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun BmsScreen(vm: MainViewModel) {
+fun BmsScreen(vm: MainViewModel, clearance: Dp) {
     val bms by vm.ble.bms.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
 
-    val cells = if (bms.cellsMv.isNotEmpty()) bms.cellsMv else List(10) { 0 }
+    val cells = bms.cellsMv.ifEmpty { List(10) { 0 } }
     val minMv = bms.minCellMv
     val maxMv = bms.maxCellMv
     val spreadMv = bms.spreadMv
 
     // Animate all cell fill fractions smoothly with spring physics
     val animatedFracs = cells.mapIndexed { idx, mv ->
-        val f by animateFloatAsState(
+        animateFloatAsState(
             targetValue = ((mv - 3000) / 1200f).coerceIn(0f, 1f),
             animationSpec = motion.defaultSpatialSpec(),
             label = "cell$idx"
         )
-        f
     }
 
     Column(
@@ -51,7 +51,7 @@ fun BmsScreen(vm: MainViewModel) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp)
-            .padding(top = 8.dp, bottom = 104.dp),
+            .padding(top = 8.dp, bottom = clearance),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Compact Header Summary Strip
@@ -73,7 +73,7 @@ fun BmsScreen(vm: MainViewModel) {
                 BmsTopBadge(
                     "SPREAD",
                     "$spreadMv mV",
-                    if (spreadMv > 20) cs.error else Color(0xFF22C55E)
+                    if (spreadMv > 20) cs.error else cs.primary
                 )
             }
         }
@@ -90,7 +90,7 @@ fun BmsScreen(vm: MainViewModel) {
                     .padding(horizontal = 12.dp, vertical = 14.dp)
             ) {
                 val gridLineColor = cs.primary.copy(alpha = 0.45f)
-                val barNormalColor = Color(0xFF22C55E)
+                val barNormalColor = cs.primary
                 val barLowColor = cs.error
                 val barTrackColor = cs.surfaceContainerHighest.copy(alpha = 0.45f)
 
@@ -120,12 +120,12 @@ fun BmsScreen(vm: MainViewModel) {
                     // 10S Cell Rows
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         cells.forEachIndexed { idx, mv ->
-                            val frac = animatedFracs[idx]
+                            val progress = animatedFracs[idx]
                             val isLowest = mv > 0 && mv == minMv && spreadMv > 15
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(24.dp),
+                                    .heightIn(min = 24.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
@@ -148,7 +148,7 @@ fun BmsScreen(vm: MainViewModel) {
                                         size = Size(size.width, size.height),
                                         cornerRadius = CornerRadius(4.dp.toPx())
                                     )
-                                    // Active bar
+                                    val frac = progress.value.coerceIn(0f, 1f)
                                     if (frac > 0.005f) {
                                         drawRoundRect(
                                             color = if (isLowest) barLowColor else barNormalColor,
@@ -159,7 +159,7 @@ fun BmsScreen(vm: MainViewModel) {
                                 }
 
                                 Text(
-                                    text = String.format("%.3f V", mv / 1000f),
+                                    text = if (mv == 0) "—" else String.format("%.3f V", mv / 1000f),
                                     modifier = Modifier
                                         .width(70.dp)
                                         .padding(start = 6.dp),

@@ -1,7 +1,13 @@
 package com.openmi.ride.ui.screens
 
 import android.graphics.Color as AndroidColor
+import android.graphics.RectF
 import android.net.Uri
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -18,9 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -49,6 +56,8 @@ import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
+private const val MAP_TAG = "OpenMiMap"
+private const val LIBERTY = "https://tiles.openfreemap.org/styles/liberty"
 private const val SRC_ROUTE = "openmi-route-src"
 private const val LAYER_ROUTE_CASING = "openmi-route-casing"
 private const val LAYER_ROUTE_CORE = "openmi-route-core"
@@ -57,7 +66,7 @@ private const val LAYER_GPS_HALO = "openmi-gps-halo"
 private const val LAYER_GPS_DOT = "openmi-gps-dot"
 
 @Composable
-fun Map3DScreen(vm: MainViewModel) {
+fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -73,7 +82,10 @@ fun Map3DScreen(vm: MainViewModel) {
     var followGps by remember { mutableStateOf(true) }
     var mapLibre by remember { mutableStateOf<MapLibreMap?>(null) }
     var mapView by remember { mutableStateOf<MapView?>(null) }
-    var styleReady by remember { mutableStateOf(false) }
+    var loadedStyle by remember { mutableStateOf<Style?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var waiting by remember { mutableStateOf(true) }
 
     val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -126,7 +138,7 @@ fun Map3DScreen(vm: MainViewModel) {
             lifecycleOwner.lifecycle.addObserver(observer)
             onDispose {
                 lifecycleOwner.lifecycle.removeObserver(observer)
-                styleReady = false
+                loadedStyle = null
                 mapLibre = null
                 if (resumed) mv.onPause()
                 if (started) mv.onStop()
@@ -135,21 +147,75 @@ fun Map3DScreen(vm: MainViewModel) {
         }
     }
 
-    // Switch MapLibre style (3D Dark / OpenFreeMap Liberty)
-    LaunchedEffect(darkMap, mapLibre) {
+    // Read the bundled style through AssetManager. Its TileJSON, fonts and sprites
+    // are absolute HTTPS URLs, so they do not require a base asset URI.
+    LaunchedEffect(mapLibre, mapView, darkMap, retry) {
         val map = mapLibre ?: return@LaunchedEffect
-        styleReady = false
-        val styleUrl = if (darkMap) {
-            "asset://styles/dark_3d.json"
-        } else {
-            "https://tiles.openfreemap.org/styles/liberty"
+        val view = mapView ?: return@LaunchedEffect
+        loadedStyle = null
+        loadError = null
+        waiting = true
+        val builder = try {
+            if (darkMap) {
+                val json = withContext(Dispatchers.IO) {
+                    context.assets.open("styles/dark_3d.json").bufferedReader().use { it.readText() }
+                }
+                Style.Builder().fromJson(json)
+            } else Style.Builder().fromUri(LIBERTY)
+        } catch (e: IOException) {
+            Log.e(MAP_TAG, "Cannot read dark_3d.json", e)
+            loadError = "Dark map unavailable"
+            return@LaunchedEffect
         }
-        map.setStyle(Style.Builder().fromUri(styleUrl)) { style ->
-            if (!style.isFullyLoaded) return@setStyle
-            ensureOverlays(style)
-            styleReady = true
-            updateRouteLayer(style, points, metric)
-            if (gps.hasFix) updateGpsDot(style, gps.lat, gps.lon)
+        var failedToLoad = false
+        val failed = MapView.OnDidFailLoadingMapListener { message ->
+            Log.w(MAP_TAG, "Map load failed: $message")
+            if (loadedStyle == null) {
+                failedToLoad = true
+                loadError = "Map unavailable"
+            }
+        }
+        var active = true
+        view.addOnDidFailLoadingMapListener(failed)
+        try {
+            map.setStyle(builder) { style ->
+                if (active && style.isFullyLoaded) {
+                    ensureOverlays(style)
+                    loadedStyle = style
+                    Log.d(MAP_TAG, "Style loaded, dark=$darkMap")
+                }
+            }
+            // Style readiness alone does not tell us whether the remote tiles arrived.
+            // Probe once at startup, excluding our own GPS and route features.
+            var attempts = 0
+            var baseLayers: Array<String>? = null
+            while (true) {
+                delay(if (attempts < 8) 1500L else 5000L)
+                val style = loadedStyle
+                if (style != null && style.isFullyLoaded && view.width > 0 && view.height > 0) {
+                    val layers = baseLayers ?: style.layers.asSequence()
+                        .filter { it !is org.maplibre.android.style.layers.BackgroundLayer }
+                        .map { it.id }.filterNot { it.startsWith("openmi-") }.toList().toTypedArray().also { baseLayers = it }
+                    val area = RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
+                    // Keep the normal probe small. Expand only when the center is empty.
+                    if (attempts == 0) area.inset(view.width * 0.35f, view.height * 0.35f)
+                    if (layers.isNotEmpty() && map.queryRenderedFeatures(area, *layers).isNotEmpty()) {
+                        waiting = false
+                        loadError = null
+                        Log.i(MAP_TAG, "Base map features rendered, dark=$darkMap")
+                        break
+                    }
+                }
+                attempts++
+                if (attempts == 8 && loadError == null) {
+                    Log.w(MAP_TAG, "No visible base features after 12s, dark=$darkMap")
+                    loadError = "No map detail visible"
+                }
+                if (failedToLoad || attempts >= 12) break
+            }
+        } finally {
+            active = false
+            view.removeOnDidFailLoadingMapListener(failed)
         }
     }
 
@@ -163,18 +229,18 @@ fun Map3DScreen(vm: MainViewModel) {
     }
 
     // Update heatmap GeoJSON whenever points or metric changes
-    LaunchedEffect(points, metric, styleReady) {
-        val style = mapLibre?.style ?: return@LaunchedEffect
-        if (styleReady && style.isFullyLoaded) {
+    LaunchedEffect(points, metric, loadedStyle) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        if (style.isFullyLoaded) {
             updateRouteLayer(style, points, metric)
         }
     }
 
     // Update live GPS dot and follow camera
-    LaunchedEffect(gps.lat, gps.lon, gps.hasFix, followGps, styleReady) {
+    LaunchedEffect(gps.lat, gps.lon, gps.hasFix, followGps, loadedStyle) {
         val map = mapLibre ?: return@LaunchedEffect
-        val style = map.style
-        if (styleReady && style != null && style.isFullyLoaded && gps.hasFix) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        if (style.isFullyLoaded && gps.hasFix) {
             updateGpsDot(style, gps.lat, gps.lon)
             if (followGps) {
                 val cam = CameraPosition.Builder(map.cameraPosition)
@@ -244,7 +310,7 @@ fun Map3DScreen(vm: MainViewModel) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(34.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (selected) cs.primaryContainer else Color.Transparent)
                                 .clickable { vm.setHeatMetric(m) },
@@ -319,6 +385,25 @@ fun Map3DScreen(vm: MainViewModel) {
             }
         }
 
+        if (loadError != null) {
+            Surface(
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp, end = 74.dp),
+                shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerHigh
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(loadError.orEmpty(), style = MaterialTheme.typography.titleMedium)
+                    Row {
+                        TextButton(onClick = { retry++ }) { Text("Retry") }
+                        TextButton(onClick = { vm.toggleDarkMap() }) {
+                            Text(if (darkMap) "Try Liberty" else "Try dark")
+                        }
+                    }
+                }
+            }
+        } else if (waiting) {
+            CircularProgressIndicator(Modifier.align(Alignment.Center).size(32.dp))
+        }
+
         // Right floating map controls
         Column(
             modifier = Modifier
@@ -375,8 +460,7 @@ fun Map3DScreen(vm: MainViewModel) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 12.dp, end = 12.dp, bottom = 84.dp)
+                .padding(start = 12.dp, end = 12.dp, bottom = clearance)
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -436,7 +520,7 @@ private fun MapIconBtn(label: String, active: Boolean, onClick: () -> Unit) {
         color = if (active) cs.primaryContainer else cs.surfaceContainer.copy(alpha = 0.92f),
         tonalElevation = 2.dp,
         modifier = Modifier
-            .size(width = 48.dp, height = 40.dp)
+            .size(48.dp)
             .clickable(onClick = onClick)
     ) {
         Box(contentAlignment = Alignment.Center) {

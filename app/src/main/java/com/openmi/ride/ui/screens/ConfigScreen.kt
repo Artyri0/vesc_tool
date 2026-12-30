@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -146,7 +147,7 @@ private fun defaultAppConfPreview() = AppConfPatch(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun ConfigScreen(vm: MainViewModel) {
+fun ConfigScreen(vm: MainViewModel, clearance: Dp) {
     var section by remember { mutableStateOf(ConfigSection.MOTOR) }
     var helpDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     val cs = MaterialTheme.colorScheme
@@ -175,7 +176,7 @@ fun ConfigScreen(vm: MainViewModel) {
                 )
                 Box(
                     modifier = Modifier
-                        .height(38.dp)
+                        .heightIn(min = 48.dp)
                         .clip(shape)
                         .background(bg)
                         .clickable { section = sec }
@@ -201,9 +202,10 @@ fun ConfigScreen(vm: MainViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = 104.dp),
+                    .padding(bottom = clearance),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (active) {

@@ -1,17 +1,13 @@
 package com.openmi.ride.ui.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -21,17 +17,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,401 +41,107 @@ import com.openmi.ride.ble.BleConnectionState
 import com.openmi.ride.ui.theme.rememberMorphingShape
 import com.openmi.ride.ui.theme.tactilePressScale
 import com.openmi.ride.vesc.VescProtocol
+import com.openmi.ride.vesc.VescValues
 import kotlinx.coroutines.delay
-import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+private fun Float?.display(pattern: String = "%.1f"): String =
+    if (this != null && isFinite()) String.format(pattern, this) else "—"
+
 @Composable
-fun DashboardScreen(vm: MainViewModel) {
-    val connState by vm.ble.connectionState.collectAsStateWithLifecycle()
-    val connName by vm.ble.connectedName.collectAsStateWithLifecycle()
-    val devices by vm.ble.scannedDevices.collectAsStateWithLifecycle()
+fun DashboardScreen(vm: MainViewModel, clearance: Dp) {
+    val state by vm.ble.connectionState.collectAsStateWithLifecycle()
     val values by vm.ble.values.collectAsStateWithLifecycle()
-    val bms by vm.ble.bms.collectAsStateWithLifecycle()
-    val dash by vm.ble.dash.collectAsStateWithLifecycle()
-    val gps by vm.tracker.gps.collectAsStateWithLifecycle()
-    val recording by vm.tracker.recording.collectAsStateWithLifecycle()
+    val connected = state == BleConnectionState.CONNECTED
+    val sample = values.takeIf { connected && it.timestampMs > 0L }
+    LaunchedEffect(vm) { vm.tracker.startGps() }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 680.dp
+        Column(
+            Modifier.align(Alignment.TopCenter).widthIn(max = 1000.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = clearance),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ConnectionBar(vm, state, sample?.faultCode)
+            if (wide) {
+                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Speedometer(vm, sample?.speedKmh)
+                        BatteryBand(vm, sample)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Telemetry(vm, sample)
+                        RideTools(vm)
+                    }
+                }
+            } else {
+                Speedometer(vm, sample?.speedKmh)
+                BatteryBand(vm, sample)
+                Telemetry(vm, sample)
+                RideTools(vm)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
+@Composable
+private fun ConnectionBar(vm: MainViewModel, state: BleConnectionState, fault: Int?) {
+    val name by vm.ble.connectedName.collectAsStateWithLifecycle()
     val prefs by vm.userPrefs.collectAsStateWithLifecycle()
-
-    var showScanSheet by remember { mutableStateOf(false) }
-    var uptimeSec by remember { mutableLongStateOf(0L) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            uptimeSec = (System.currentTimeMillis() - vm.startTimeMs) / 1000L
-            delay(1000)
-        }
-    }
-
-    val motion = MaterialTheme.motionScheme
     val cs = MaterialTheme.colorScheme
-
-    val animSpeed by animateFloatAsState(
-        targetValue = values.speedKmh.coerceIn(0f, 45f),
-        animationSpec = motion.fastSpatialSpec(),
-        label = "speed"
-    )
-    val animCurrent by animateFloatAsState(
-        targetValue = values.currentMotor.coerceIn(-60f, 60f),
-        animationSpec = motion.fastSpatialSpec(),
-        label = "current"
-    )
-    val animPower by animateFloatAsState(
-        targetValue = values.powerW.coerceIn(-1000f, 1000f),
-        animationSpec = motion.fastSpatialSpec(),
-        label = "power"
-    )
-    val animDuty by animateFloatAsState(
-        targetValue = (values.dutyNow * 100f).coerceIn(-100f, 100f),
-        animationSpec = motion.fastSpatialSpec(),
-        label = "duty"
-    )
-    val battPct = if (bms.socPct > 0f) bms.socPct else dash.batteryPct.toFloat()
-    val animBatt by animateFloatAsState(
-        targetValue = battPct.coerceIn(0f, 100f),
-        animationSpec = motion.defaultSpatialSpec(),
-        label = "batt"
-    )
-    val animTempEsc by animateFloatAsState(
-        targetValue = values.tempMos.coerceIn(0f, 80f),
-        animationSpec = motion.defaultSpatialSpec(),
-        label = "tempEsc"
-    )
-    val animTempMotor by animateFloatAsState(
-        targetValue = values.tempMotor.coerceIn(0f, 100f),
-        animationSpec = motion.defaultSpatialSpec(),
-        label = "tempMotor"
-    )
-
-    val avgWhKm = if (values.distanceKm > 0.05f) values.wattHours / values.distanceKm else 0f
-    val instWhKm = if (values.speedKmh > 1.5f) (values.powerW / values.speedKmh).coerceIn(-50f, 50f) else 0f
-    val animConsump by animateFloatAsState(
-        targetValue = instWhKm,
-        animationSpec = motion.defaultSpatialSpec(),
-        label = "consump"
-    )
-    val estRangeKm = if (avgWhKm > 4f) (battPct / 100f * 280f) / avgWhKm else 0f
-    val cookieShape = MaterialShapes.Cookie9Sided.toShape()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp)
-            .padding(top = 8.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    var showScanSheet by remember { mutableStateOf(false) }
+    val connected = state == BleConnectionState.CONNECTED
+    val busy = state == BleConnectionState.CONNECTING || state == BleConnectionState.SCANNING
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // 1. Compact M3 Expressive BLE Connection Bar
-        val connInteraction = remember { MutableInteractionSource() }
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = cs.surfaceContainerHigh,
-            modifier = Modifier
-                .fillMaxWidth()
-                .tactilePressScale(connInteraction)
-                .clickable(interactionSource = connInteraction, indication = null) {
-                    if (connState == BleConnectionState.CONNECTED) {
-                        vm.ble.disconnect()
-                    } else {
-                        showScanSheet = true
-                        vm.ble.startScan()
-                    }
-                }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(cookieShape)
-                            .background(
-                                if (connState == BleConnectionState.CONNECTED) cs.primaryContainer
-                                else cs.surfaceContainerHighest
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (connState == BleConnectionState.SCANNING || connState == BleConnectionState.CONNECTING) {
-                            LoadingIndicator(modifier = Modifier.size(24.dp))
-                        } else {
-                            Icon(
-                                imageVector = if (connState == BleConnectionState.CONNECTED)
-                                    Icons.Rounded.BluetoothConnected else Icons.Outlined.BluetoothSearching,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = if (connState == BleConnectionState.CONNECTED) cs.onPrimaryContainer else cs.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Column {
-                        Text(
-                            text = if (connState == BleConnectionState.CONNECTED)
-                                connName.ifBlank { "Xiaomi-VESC" } else "OpenMi Ride",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = cs.onSurface
-                        )
-                        Text(
-                            text = when (connState) {
-                                BleConnectionState.CONNECTED -> "BLE · ${VescProtocol.faultName(values.faultCode)} · ${String.format("%.1f V", values.vIn)}"
-                                BleConnectionState.CONNECTING -> "Connecting BLE NUS..."
-                                BleConnectionState.SCANNING -> "Scanning..."
-                                BleConnectionState.DISCONNECTED -> if (prefs.preferredName.isNotBlank())
-                                    "Tap to connect ${prefs.preferredName}" else "Tap to scan & connect"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = cs.onSurfaceVariant
-                        )
-                    }
-                }
-
-                // Compact Ride Mode indicator pill on the right
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (connState == BleConnectionState.DISCONNECTED && prefs.preferredMac.isNotBlank()) {
-                        FilledTonalIconButton(
-                            onClick = { vm.ble.connect(prefs.preferredMac, prefs.preferredName) },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(Icons.Rounded.Bolt, contentDescription = "Quick connect", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = cs.primaryContainer
-                    ) {
-                        val modeLabel = when (dash.mode) {
-                            1 -> "ECO"
-                            2 -> "DRIVE"
-                            else -> "SPORT"
-                        }
-                        Text(
-                            text = modeLabel,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = cs.onPrimaryContainer
-                        )
-                    }
-                }
+        Column(Modifier.weight(1f)) {
+            Text(if (connected) name.ifBlank { "Xiaomi-VESC" } else "OpenMi Ride",
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                when (state) {
+                    BleConnectionState.CONNECTED -> fault?.let { "BLE · ${VescProtocol.faultName(it)}" } ?: "Waiting for ESC"
+                    BleConnectionState.CONNECTING -> "Connecting…"
+                    BleConnectionState.SCANNING -> "Scanning…"
+                    BleConnectionState.DISCONNECTED -> prefs.preferredName.ifBlank { "Bluetooth disconnected" }
+                },
+                style = MaterialTheme.typography.labelMedium, maxLines = 2,
+                color = if (fault != null && fault != 0) cs.error else cs.onSurfaceVariant
+            )
+        }
+        if (state == BleConnectionState.DISCONNECTED && prefs.preferredMac.isNotBlank()) {
+            FilledTonalIconButton(onClick = { vm.ble.connect(prefs.preferredMac, prefs.preferredName) }) {
+                Icon(Icons.Rounded.Bolt, contentDescription = "Connect preferred device")
             }
         }
-
-        // 2. TOP ROW: CURRENT (A) · POWER (W) · DUTY (%)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(132.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                VescGaugeDial(
-                    size = 114.dp,
-                    title = "CURRENT",
-                    valueText = String.format("%.0f", animCurrent),
-                    unit = "A",
-                    value = animCurrent,
-                    minVal = -60f,
-                    maxVal = 60f,
-                    zeroCentered = true,
-                    accentColor = cs.tertiary,
-                    tickCount = 24
-                )
-                VescGaugeDial(
-                    size = 114.dp,
-                    title = "DUTY",
-                    valueText = String.format("%.0f", animDuty),
-                    unit = "%",
-                    value = animDuty,
-                    minVal = -100f,
-                    maxVal = 100f,
-                    zeroCentered = true,
-                    accentColor = cs.secondary,
-                    tickCount = 24
-                )
-            }
-            // Overlapping center POWER dial (just like VESC Tool RT Data)
-            VescGaugeDial(
-                size = 128.dp,
-                title = "POWER",
-                valueText = String.format("%.0f", animPower),
-                unit = "W",
-                value = animPower,
-                minVal = -1000f,
-                maxVal = 1000f,
-                zeroCentered = true,
-                accentColor = cs.primary,
-                tickCount = 20,
-                elevated = true
-            )
-        }
-
-        // 3. CENTER HERO: SPEED (km/h) + OVERLAPPING BATTERY (% & RANGE)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(226.dp)
-        ) {
-            // Large SPEED dial on the left
-            VescGaugeDial(
-                size = 220.dp,
-                title = "SPEED",
-                valueText = String.format("%.0f", animSpeed),
-                unit = "KM/H",
-                subText = if (gps.hasFix) String.format("GPS %.1f", gps.gpsSpeedKmh) else "GPS --",
-                value = animSpeed,
-                minVal = 0f,
-                maxVal = 45f,
-                zeroCentered = false,
-                accentColor = cs.primary,
-                tickCount = 36,
-                largeTypography = true,
-                modifier = Modifier.align(Alignment.CenterStart)
-            )
-
-            // Overlapping BATTERY dial on the right
-            VescGaugeDial(
-                size = 136.dp,
-                title = "BATTERY",
-                valueText = if (estRangeKm > 0.5f) String.format("%.0f", estRangeKm) else "∞",
-                unit = "KM RANGE",
-                subText = "${animBatt.toInt()}% · ${String.format("%.1fV", values.vIn)}",
-                value = animBatt,
-                minVal = 0f,
-                maxVal = 100f,
-                zeroCentered = false,
-                accentColor = if (animBatt <= 20f) cs.error else Color(0xFF22C55E),
-                tickCount = 20,
-                elevated = true,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .offset(x = (-2).dp, y = 4.dp)
-            )
-        }
-
-        // 4. BOTTOM ROW: TEMP ESC (°C) · CONSUMP (Wh/km) · TEMP MOTOR (°C)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(132.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                VescGaugeDial(
-                    size = 114.dp,
-                    title = "TEMP ESC",
-                    valueText = String.format("%.0f", animTempEsc),
-                    unit = "°C",
-                    value = animTempEsc,
-                    minVal = 0f,
-                    maxVal = 80f,
-                    zeroCentered = false,
-                    accentColor = if (animTempEsc > 60f) cs.error else cs.primary,
-                    tickCount = 16
-                )
-                VescGaugeDial(
-                    size = 114.dp,
-                    title = "TEMP MOT",
-                    valueText = String.format("%.0f", animTempMotor),
-                    unit = "°C",
-                    value = animTempMotor,
-                    minVal = 0f,
-                    maxVal = 100f,
-                    zeroCentered = false,
-                    accentColor = if (animTempMotor > 75f) cs.error else cs.tertiary,
-                    tickCount = 16
-                )
-            }
-            VescGaugeDial(
-                size = 128.dp,
-                title = "CONSUMP.",
-                valueText = String.format("%.0f", animConsump),
-                unit = "WH/KM",
-                subText = String.format("AVG %.1f", avgWhKm),
-                value = animConsump,
-                minVal = -50f,
-                maxVal = 50f,
-                zeroCentered = true,
-                accentColor = cs.primary,
-                tickCount = 24,
-                elevated = true
-            )
-        }
-
-        // 5. ODOMETER · TRIP · UP-TIME Footer Bar
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = cs.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                FooterStat("ODOMETER", String.format("%.1f km", values.distanceKm))
-                FooterStat("TRIP", String.format("%.2f km", values.distanceKm))
-                FooterStat(
-                    "UP-TIME",
-                    String.format("%02d:%02d:%02d", uptimeSec / 3600, (uptimeSec % 3600) / 60, uptimeSec % 60)
-                )
-            }
-        }
-
-        // 6. Quick VESC Tools Strip
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            QuickToolTile(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Rounded.Save,
-                label = "Backup Cfg",
-                active = false,
-                onClick = { vm.backupConfigsToLocal() }
-            )
-            QuickToolTile(
-                modifier = Modifier.weight(1f),
-                icon = if (recording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
-                label = if (recording) "Stop Log" else "RT Log",
-                active = recording,
-                onClick = {
-                    val f = vm.tracker.toggleRecording()
-                    vm.showToast(if (f != null) "Saved ${f.name}" else "RT GPS Logging started")
+        Button(
+            onClick = {
+                if (connected || busy) vm.ble.disconnect() else {
+                    showScanSheet = true
+                    vm.ble.startScan()
                 }
+            },
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            colors = if (connected) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors()
+        ) {
+            if (busy) LoadingIndicator(Modifier.size(20.dp)) else Icon(
+                if (connected) Icons.Rounded.BluetoothConnected else Icons.Outlined.BluetoothSearching,
+                contentDescription = null, modifier = Modifier.size(20.dp)
             )
-            QuickToolTile(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Rounded.Refresh,
-                label = "Sync Cfg",
-                active = false,
-                onClick = {
-                    vm.ble.requestMcConf()
-                    vm.ble.requestAppConf()
-                    vm.ble.sendTerminalCmd("mode")
-                    vm.showToast("Reading MCCONF & APPCONF")
-                }
-            )
+            Spacer(Modifier.width(6.dp))
+            Text(if (connected) "Disconnect" else if (busy) "Cancel" else "Connect")
         }
     }
-
     if (showScanSheet) {
+        val devices by vm.ble.scannedDevices.collectAsStateWithLifecycle()
+        DisposableEffect(vm) { onDispose { vm.ble.stopScan() } }
         ModalBottomSheet(onDismissRequest = {
             showScanSheet = false
             vm.ble.stopScan()
@@ -454,7 +160,9 @@ fun DashboardScreen(vm: MainViewModel) {
                     Text("Connect VESC BLE", style = MaterialTheme.typography.headlineSmall)
                     FilledTonalButton(onClick = { vm.ble.startScan() }) { Text("Scan") }
                 }
-                if (devices.isEmpty()) {
+                if (devices.isEmpty() && !busy) {
+                    Text("No devices found. Check Bluetooth and scan again.")
+                } else if (devices.isEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -471,7 +179,7 @@ fun DashboardScreen(vm: MainViewModel) {
                         modifier = Modifier.heightIn(max = 320.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(devices) { d ->
+                        items(devices, key = { it.address }, contentType = { "device" }) { d ->
                             val isPref = prefs.preferredMac == d.address
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
@@ -515,173 +223,247 @@ fun DashboardScreen(vm: MainViewModel) {
     }
 }
 
-/**
- * Precision VESC-style circular instrument gauge rendered in Material 3 Expressive style.
- */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun VescGaugeDial(
-    size: Dp,
-    title: String,
-    valueText: String,
-    unit: String,
-    value: Float,
-    minVal: Float,
-    maxVal: Float,
-    zeroCentered: Boolean,
-    accentColor: Color,
-    tickCount: Int = 24,
-    subText: String? = null,
-    elevated: Boolean = false,
-    largeTypography: Boolean = false,
-    modifier: Modifier = Modifier
-) {
+private fun Speedometer(vm: MainViewModel, speed: Float?) {
+    val gps by vm.tracker.gps.collectAsStateWithLifecycle()
+    val dash by vm.ble.dash.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
-    val bg = if (elevated) cs.surfaceContainerHighest else cs.surfaceContainerHigh
-    val rimColor = cs.outlineVariant.copy(alpha = 0.65f)
-    val tickColor = cs.onSurfaceVariant.copy(alpha = 0.42f)
-    val majorTickColor = cs.onSurfaceVariant.copy(alpha = 0.85f)
-
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(bg)
-            .border(1.5.dp, rimColor, CircleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = this.size.width
-            val h = this.size.height
-            val cx = w / 2f
-            val cy = h / 2f
-            val radius = minOf(w, h) / 2f - 4.dp.toPx()
-
-            val startAngle = 135f
-            val sweepTotal = 270f
-            val norm = ((value - minVal) / (maxVal - minVal)).coerceIn(0f, 1f)
-
-            // Active progress arc
-            val strokeW = if (largeTypography) 6.dp.toPx() else 4.dp.toPx()
-            val arcInset = strokeW / 2f + 4.dp.toPx()
-            val arcTopLeft = Offset(arcInset, arcInset)
-            val arcSize = Size(w - arcInset * 2f, h - arcInset * 2f)
-
-            if (zeroCentered) {
-                val midAngle = startAngle + sweepTotal / 2f
-                val deltaSweep = (norm - 0.5f) * sweepTotal
-                drawArc(
-                    color = accentColor.copy(alpha = 0.85f),
-                    startAngle = midAngle,
-                    sweepAngle = deltaSweep,
-                    useCenter = false,
-                    topLeft = arcTopLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                )
-            } else {
-                drawArc(
-                    color = accentColor.copy(alpha = 0.85f),
-                    startAngle = startAngle,
-                    sweepAngle = norm * sweepTotal,
-                    useCenter = false,
-                    topLeft = arcTopLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                )
-            }
-
-            // Precision radial tick marks
-            val outerR = radius - 1.dp.toPx()
-            for (i in 0..tickCount) {
-                val frac = i.toFloat() / tickCount
-                val deg = startAngle + frac * sweepTotal
-                val rad = deg * PI / 180.0
-                val isMajor = i % 4 == 0
-                val len = if (isMajor) {
-                    if (largeTypography) 11.dp.toPx() else 7.dp.toPx()
-                } else {
-                    if (largeTypography) 6.dp.toPx() else 4.dp.toPx()
-                }
-                val innerR = outerR - len
-                drawLine(
-                    color = if (isMajor) majorTickColor else tickColor,
-                    start = Offset(cx + (outerR * cos(rad)).toFloat(), cy + (outerR * sin(rad)).toFloat()),
-                    end = Offset(cx + (innerR * cos(rad)).toFloat(), cy + (innerR * sin(rad)).toFloat()),
-                    strokeWidth = if (isMajor) 2.dp.toPx() else 1.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-
-            // Needle triangle pointer at the active angle
-            val needleDeg = startAngle + norm * sweepTotal
-            val needleRad = needleDeg * PI / 180.0
-            val tipR = outerR - (if (largeTypography) 24.dp.toPx() else 14.dp.toPx())
-            val baseR = outerR - 1.dp.toPx()
-            val halfSpread = 0.065
-            val path = Path().apply {
-                moveTo(cx + (tipR * cos(needleRad)).toFloat(), cy + (tipR * sin(needleRad)).toFloat())
-                lineTo(cx + (baseR * cos(needleRad - halfSpread)).toFloat(), cy + (baseR * sin(needleRad - halfSpread)).toFloat())
-                lineTo(cx + (baseR * cos(needleRad + halfSpread)).toFloat(), cy + (baseR * sin(needleRad + halfSpread)).toFloat())
-                close()
-            }
-            drawPath(path = path, color = accentColor)
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 8.dp)
+    val motion = MaterialTheme.motionScheme
+    val progress = animateFloatAsState(
+        SpeedScale.fraction(speed ?: 0f), motion.fastSpatialSpec(), label = "speedArc"
+    )
+    val mode = when {
+        speed == null -> "ESC"
+        dash.mode == 1 -> "Eco"
+        dash.mode == 2 -> "Drive"
+        else -> "Sport"
+    }
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelLarge.copy(
+        color = cs.onSurfaceVariant, fontWeight = FontWeight.SemiBold
+    )
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(
+            Modifier.widthIn(max = 380.dp).fillMaxWidth().aspectRatio(1.25f)
+                .drawWithCache {
+                    val w = size.width
+                    val origin = Offset(w / 2f, w / 2f)
+                    val radius = w * 0.458f
+                    val topLeft = origin - Offset(radius, radius)
+                    val diameter = Size(radius * 2, radius * 2)
+                    val stroke = Stroke(w * 0.034f, cap = StrokeCap.Round)
+                    fun radial(angle: Float): Offset {
+                        val rad = Math.toRadians(angle.toDouble())
+                        return Offset(cos(rad).toFloat(), sin(rad).toFloat())
+                    }
+                    val directions = (0..SpeedScale.maximum step 2).map { radial(SpeedScale.angle(it.toFloat())) }
+                    val labels = (0..SpeedScale.maximum step 10).map { value ->
+                        val layout = measurer.measure(value.toString(), labelStyle.copy(fontSize = (w * 0.041f).toSp()))
+                        val location = origin + directions[value / 2] * (w * 0.332f)
+                        layout to location - Offset(layout.size.width / 2f, layout.size.height / 2f)
+                    }
+                    onDrawBehind {
+                        drawArc(cs.surfaceContainerHighest, SpeedScale.start, SpeedScale.sweep, false,
+                            topLeft, diameter, style = stroke)
+                        val sweep = progress.value.coerceIn(0f, 1f) * SpeedScale.sweep
+                        if (sweep > 0f) {
+                            drawArc(cs.primary, SpeedScale.start, sweep, false, topLeft, diameter, style = stroke)
+                        }
+                        directions.forEachIndexed { i, direction ->
+                            val major = i % 5 == 0
+                            drawLine(
+                                if (major) cs.onSurfaceVariant else cs.outline,
+                                origin + direction * (w * 0.416f),
+                                origin + direction * (w * if (major) 0.382f else 0.401f),
+                                if (major) 2.dp.toPx() else 1.dp.toPx(), StrokeCap.Round
+                            )
+                        }
+                        labels.forEach { (layout, location) -> drawText(layout, topLeft = location) }
+                        val tip = origin + radial(SpeedScale.start + sweep) * radius
+                        drawCircle(cs.surface, w * 0.032f, tip)
+                        drawCircle(cs.primary, w * 0.025f, tip)
+                        drawCircle(cs.onPrimary, w * 0.009f, tip)
+                    }
+                },
+            contentAlignment = Alignment.Center
         ) {
+            // Proportional dial text stays between the ticks, even at large system font scales.
+            val diameter = maxWidth.value
+            val density = LocalDensity.current
+            fun dialSp(ratio: Float) = with(density) { (diameter * ratio).dp.toSp() }
+            val digits = speed.display(if (speed != null && speed >= 99.95f) "%.0f" else "%.1f")
+            val digitSize = dialSp(if (digits.length > 4) 0.154f else 0.214f)
             Text(
-                text = title,
-                fontSize = if (largeTypography) 12.sp else 9.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.6.sp,
-                color = cs.onSurfaceVariant,
-                maxLines = 1
+                text = mode.uppercase(), modifier = Modifier.offset(y = maxWidth * -0.105f),
+                style = MaterialTheme.typography.labelLarge,
+                fontSize = dialSp(0.041f), lineHeight = dialSp(0.054f),
+                letterSpacing = dialSp(0.006f), color = cs.primary, fontWeight = FontWeight.Bold
             )
             Text(
-                text = valueText,
-                fontSize = if (largeTypography) 48.sp else 22.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                color = cs.onSurface,
-                maxLines = 1
+                text = digits, modifier = Modifier.offset(y = maxWidth * 0.056f),
+                style = MaterialTheme.typography.displayLarge,
+                fontWeight = FontWeight.Bold, fontSize = digitSize, lineHeight = digitSize,
+                letterSpacing = dialSp(-0.008f), maxLines = 1, color = cs.onSurface
             )
             Text(
-                text = unit,
-                fontSize = if (largeTypography) 12.sp else 9.sp,
-                fontWeight = FontWeight.Medium,
-                color = cs.onSurfaceVariant,
-                maxLines = 1
+                "ESC · km/h", modifier = Modifier.offset(y = maxWidth * 0.206f),
+                style = MaterialTheme.typography.titleMedium,
+                fontSize = dialSp(0.045f), lineHeight = dialSp(0.054f), color = cs.onSurfaceVariant
             )
-            if (subText != null) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subText,
-                    fontSize = if (largeTypography) 11.sp else 9.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
-                    color = accentColor,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1
-                )
+            Row(
+                modifier = Modifier.align(Alignment.BottomCenter).semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
+                Text("GPS  ${gps.gpsSpeedKmh.takeIf { gps.hasFix }.display()} km/h",
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun BatteryBand(vm: MainViewModel, sample: VescValues?) {
+    val bms by vm.ble.bms.collectAsStateWithLifecycle()
+    val dash by vm.ble.dash.collectAsStateWithLifecycle()
+    val config by vm.ble.mcConf.collectAsStateWithLifecycle()
+    val soc = sample?.let { if (bms.socPct > 0f) bms.socPct else dash.batteryPct.toFloat() }
+    val range = estimateRange(soc, sample?.averageWhKm(), config)
+    val level = animateFloatAsState((soc ?: 0f) / 100f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "soc")
+    val cs = MaterialTheme.colorScheme
+    val accent = if (soc != null && soc <= 20f) cs.error else cs.primary
+    Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Metric("Battery", soc.display("%.0f") + "%", accent)
+                Metric("Est. range", range.display() + " km")
+                Metric("Voltage", sample?.vIn.display() + " V")
+            }
+            Spacer(Modifier.height(12.dp))
+            Canvas(Modifier.fillMaxWidth().height(8.dp)) {
+                val gap = 3.dp.toPx()
+                val segment = (size.width - 9 * gap) / 10f
+                val filled = level.value.coerceIn(0f, 1f) * 10f
+                for (i in 0 until 10) {
+                    val x = i * (segment + gap)
+                    val radius = androidx.compose.ui.geometry.CornerRadius(size.height / 2)
+                    drawRoundRect(cs.outlineVariant, Offset(x, 0f), Size(segment, size.height), radius)
+                    val fraction = (filled - i).coerceIn(0f, 1f)
+                    if (fraction > 0f) drawRoundRect(accent, Offset(x, 0f), Size(segment * fraction, size.height), radius)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun FooterStat(label: String, value: String) {
+private fun Telemetry(vm: MainViewModel, sample: VescValues?) {
     val cs = MaterialTheme.colorScheme
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, fontSize = 9.sp, letterSpacing = 0.8.sp, color = cs.onSurfaceVariant)
-        Text(
-            text = value,
-            fontSize = 14.sp,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.SemiBold,
-            color = cs.onSurface
+    val config by vm.ble.mcConf.collectAsStateWithLifecycle()
+    val trip by vm.tripKm.collectAsStateWithLifecycle()
+    val current = sample?.currentMotor
+    val power = sample?.powerW
+    val duty = sample?.dutyNow?.times(100f)
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Metric("Current · A", current.display(), level = signedLevel(current ?: 0f, 60f))
+            Metric("Power · W", power.display("%.0f"), cs.primary, level = signedLevel(power ?: 0f, 1500f))
+            Metric("Duty · %", duty.display(), level = signedLevel(duty ?: 0f, 100f))
+        }
+        HorizontalDivider(color = cs.outlineVariant)
+        Row {
+            Metric("ESC temp", sample?.tempMos.display() + " °C",
+                if ((sample?.tempMos ?: 0f) >= (config?.tempFetStart ?: 65f)) cs.error else cs.onSurface)
+            Metric("Use · Wh/km", sample?.instantWhKm().display())
+            Metric("Motor temp", sample?.tempMotor.display() + " °C",
+                if ((sample?.tempMotor ?: 0f) >= (config?.tempMotorStart ?: 85f)) cs.error else cs.onSurface)
+        }
+        Text("Average  ${sample?.averageWhKm().display()} Wh/km", Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+        HorizontalDivider(color = cs.outlineVariant)
+        Row {
+            Metric("Odometer · km", sample?.distanceKm.display())
+            Metric("Trip · km", trip.display("%.2f"))
+            Uptime(vm.startTimeMs)
+        }
+    }
+}
+
+@Composable
+private fun RowScope.Uptime(start: Long) {
+    val seconds by produceState(0L, start) {
+        while (true) {
+            value = ((System.currentTimeMillis() - start) / 1000L).coerceAtLeast(0)
+            delay(1000)
+        }
+    }
+    Metric("Uptime", String.format("%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60))
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun RowScope.Metric(
+    label: String, reading: String, color: Color = MaterialTheme.colorScheme.onSurface, level: Float? = null
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.weight(1f).semantics(mergeDescendants = true) {},
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
+        Text(reading, color = color, textAlign = TextAlign.Center,
+            style = (if (level == null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall)
+                .copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.SemiBold))
+        if (level != null) {
+            val progress = animateFloatAsState(level, MaterialTheme.motionScheme.fastSpatialSpec(), label = label)
+            Canvas(Modifier.fillMaxWidth().padding(top = 6.dp).height(12.dp)) {
+                val width = 5.dp.toPx()
+                val half = (size.width - width) / 2f
+                val offset = progress.value.coerceIn(-1f, 1f) * half
+                drawLine(cs.surfaceContainerHighest, center - Offset(half, 0f), center + Offset(half, 0f), width, StrokeCap.Round)
+                if (offset != 0f) {
+                    drawLine(if (offset < 0f) cs.tertiary else cs.primary, center, center + Offset(offset, 0f), width, StrokeCap.Round)
+                }
+                drawLine(cs.onSurface, Offset(center.x, 0f), Offset(center.x, size.height), 2.dp.toPx())
+            }
+        }
+    }
+}
+
+@Composable
+private fun RideTools(vm: MainViewModel) {
+    val recording by vm.tracker.recording.collectAsStateWithLifecycle()
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        QuickToolTile(
+            modifier = Modifier.weight(1f),
+            icon = Icons.Rounded.Save,
+            label = "Backup Cfg",
+            active = false,
+            onClick = { vm.backupConfigsToLocal() }
+        )
+        QuickToolTile(
+            modifier = Modifier.weight(1f),
+            icon = if (recording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
+            label = if (recording) "Stop Log" else "RT Log",
+            active = recording,
+            onClick = {
+                val f = vm.tracker.toggleRecording()
+                vm.showToast(if (f != null) "Saved ${f.name}" else "RT GPS Logging started")
+            }
+        )
+        QuickToolTile(
+            modifier = Modifier.weight(1f),
+            icon = Icons.Rounded.Refresh,
+            label = "Sync Cfg",
+            active = false,
+            onClick = {
+                vm.ble.requestMcConf()
+                vm.ble.requestAppConf()
+                vm.ble.sendTerminalCmd("mode")
+                vm.showToast("Reading MCCONF & APPCONF")
+            }
         )
     }
 }
@@ -706,13 +488,13 @@ private fun QuickToolTile(
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+            modifier = Modifier.heightIn(min = 48.dp).padding(vertical = 8.dp, horizontal = 4.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = label,
+                contentDescription = null,
                 modifier = Modifier.size(16.dp),
                 tint = if (active) cs.onErrorContainer else cs.primary
             )
@@ -721,7 +503,7 @@ private fun QuickToolTile(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (active) cs.onErrorContainer else cs.onSurface,
-                maxLines = 1
+                textAlign = TextAlign.Center
             )
         }
     }

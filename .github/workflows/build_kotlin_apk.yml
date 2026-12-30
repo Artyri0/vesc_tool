@@ -27,7 +27,11 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Run unit tests (McConf 484B round-trip + VESC CRC) and build APK
+      - name: Check OpenFreeMap TileJSON and a 3D vector tile
+        continue-on-error: true
+        run: python3 scripts/check_tiles.py
+
+      - name: Run unit tests and build APK
         run: |
           gradle testDebugUnitTest assembleRelease --no-daemon --stacktrace
           mkdir -p release_apk
