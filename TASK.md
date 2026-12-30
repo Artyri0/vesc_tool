@@ -27,4 +27,5 @@
   - [ ] **Motor Cfg** (все категории `McConf`: General, Limits, Voltage, Temp, Duty, FOC, Hall Table `[0..7]`, FW, Poles/Wheel/Ah + Read/Write/Default)
   - [ ] **App Cfg** (полный `AppConfCodec` из `confgenerator.c`: APP to Use, VESC ID, Timeout, ADC curve/voltage/ramp/hyst + Read/Write)
   - [ ] **Firmware / OTA** (прошивка `.xpkg` `XESC`/`XDAS` + FW/HW/UUID) + **Terminal**
-- [ ] Собрать APK через GitHub Actions, скачать и установить по ADB на `Pixel 7` (`34221FDH2001PP`), проверить скриншоты через `adb screencap`
+- [x] Собрать APK через GitHub Actions (`run 527848...`, 3m06s, `OpenMi_Ride_1.0.0.apk` 25.3 МБ в релизе `v1.0.0-openmi-kotlin`) и подготовить `HANDOFF_CONTEXT.md` для следующего агента
+- [ ] Проверить на живом `Pixel 7` (`34221FDH2001PP`) по ADB + допилить полную OTA-заливку `.xpkg`, Room-историю поездок и мастер детекта Холлов
