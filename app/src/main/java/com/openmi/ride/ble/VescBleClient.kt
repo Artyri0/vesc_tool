@@ -12,6 +12,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 data class BleDeviceItem(
@@ -20,7 +22,7 @@ data class BleDeviceItem(
     val rssi: Int
 )
 
-enum class BleConnectionState { DISCONNECTED, SCANNING, CONNECTING, CONNECTED }
+enum class BleConnectionState { DISCONNECTED, SCANNING, WAITING, CONNECTING, CONNECTED }
 
 data class FwInfo(
     val fwMajor: Int = 0,
@@ -41,9 +43,16 @@ class VescBleClient(private val context: Context) {
     private val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
     private val adapter: BluetoothAdapter? get() = btManager.adapter
 
-    private var gatt: BluetoothGatt? = null
+    @Volatile private var gatt: BluetoothGatt? = null
     private var rxChar: BluetoothGattCharacteristic? = null
+    private var connectionTimeout: Job? = null
     private var pollJob: Job? = null
+    private var scanTimeout: Job? = null
+    private val writeMutex = Mutex()
+    private var writeTimeout: Job? = null
+    private var profileModes: OpenMiSettings? = null
+    private var expectedModes: OpenMiSettings? = null
+    private var modeWriter: Job? = null
 
     private val _connectionState = MutableStateFlow(BleConnectionState.DISCONNECTED)
     val connectionState: StateFlow<BleConnectionState> = _connectionState.asStateFlow()
@@ -60,8 +69,19 @@ class VescBleClient(private val context: Context) {
     private val _bms = MutableStateFlow(BmsValues())
     val bms: StateFlow<BmsValues> = _bms.asStateFlow()
 
-    private val _dash = MutableStateFlow(DashState())
-    val dash: StateFlow<DashState> = _dash.asStateFlow()
+    private val _dash = MutableStateFlow<DashState?>(null)
+    val dash = _dash.asStateFlow()
+
+    private val _setup = MutableStateFlow<SetupReadings?>(null)
+    val setup = _setup.asStateFlow()
+
+    private val _mcDefaults = MutableStateFlow<McConfPatch?>(null)
+    val mcDefaults = _mcDefaults.asStateFlow()
+    private val _appDefaults = MutableStateFlow<AppConfPatch?>(null)
+    val appDefaults = _appDefaults.asStateFlow()
+
+    private val _modesRead = MutableStateFlow(false)
+    val modesRead = _modesRead.asStateFlow()
 
     private val _mcConf = MutableStateFlow<McConfPatch?>(null)
     val mcConf: StateFlow<McConfPatch?> = _mcConf.asStateFlow()
@@ -86,6 +106,7 @@ class VescBleClient(private val context: Context) {
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
+            if (_connectionState.value != BleConnectionState.SCANNING) return
             val dev = result.device ?: return
             val name = result.scanRecord?.deviceName ?: dev.name ?: return
             if (name.isBlank()) return
@@ -96,11 +117,27 @@ class VescBleClient(private val context: Context) {
             current.sortByDescending { (if (it.name.contains("VESC", true) || it.name.contains("Xiaomi", true)) 1000 else 0) + it.rssi }
             _scannedDevices.value = current
         }
+
+        override fun onScanFailed(errorCode: Int) {
+            if (_connectionState.value != BleConnectionState.SCANNING) return
+            stopScan()
+            _statusBanner.value = "Scan failed ($errorCode)"
+        }
     }
 
     @SuppressLint("MissingPermission")
+    fun bluetoothEnabled(): Boolean = try {
+        adapter?.isEnabled == true
+    } catch (_: SecurityException) { false }
+
+    @SuppressLint("MissingPermission")
     fun startScan() {
-        val scanner = adapter?.bluetoothLeScanner ?: run {
+        if (_connectionState.value != BleConnectionState.DISCONNECTED) return
+        if (!bluetoothEnabled()) {
+            _statusBanner.value = "Bluetooth off"
+            return
+        }
+        val scanner = try { adapter?.bluetoothLeScanner } catch (_: SecurityException) { null } ?: run {
             _statusBanner.value = "Bluetooth unavailable"
             return
         }
@@ -112,7 +149,8 @@ class VescBleClient(private val context: Context) {
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
                 .build()
             scanner.startScan(null, settings, scanCallback)
-            scope.launch {
+            scanTimeout?.cancel()
+            scanTimeout = scope.launch {
                 delay(10_000)
                 if (_connectionState.value == BleConnectionState.SCANNING) {
                     stopScan()
@@ -126,59 +164,108 @@ class VescBleClient(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun stopScan() {
+        if (_connectionState.value != BleConnectionState.SCANNING) return
+        scanTimeout?.cancel()
         try {
             adapter?.bluetoothLeScanner?.stopScan(scanCallback)
         } catch (_: Exception) {}
         if (_connectionState.value == BleConnectionState.SCANNING) {
+            _statusBanner.value = "Not connected"
             _connectionState.value = BleConnectionState.DISCONNECTED
         }
     }
 
     @SuppressLint("MissingPermission")
-    fun connect(address: String, displayName: String = address) {
+    @Synchronized
+    fun connect(address: String, displayName: String = address, auto: Boolean = false) {
+        if (auto && _connectionState.value != BleConnectionState.DISCONNECTED) return
         stopScan()
         disconnect()
-        val dev = adapter?.getRemoteDevice(address) ?: return
-        _connectionState.value = BleConnectionState.CONNECTING
-        _connectedName.value = displayName
-        _statusBanner.value = "Connecting to $displayName..."
-        parser.reset()
-        gatt = dev.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        try {
+            val dev = adapter?.takeIf { it.isEnabled }?.getRemoteDevice(address)
+            _connectionState.value = if (auto) BleConnectionState.WAITING else BleConnectionState.CONNECTING
+            _connectedName.value = displayName
+            _statusBanner.value = if (auto) "Auto-connect enabled" else "Connecting…"
+            parser.reset()
+            gatt = dev?.connectGatt(context, auto, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            val session = gatt
+            if (session == null) disconnect("Bluetooth unavailable")
+            else if (!auto) startConnectionTimeout(session)
+        } catch (_: SecurityException) {
+            disconnect("Bluetooth permission required")
+        } catch (_: IllegalArgumentException) {
+            disconnect("Invalid device address")
+        }
     }
 
     @SuppressLint("MissingPermission")
-    fun disconnect() {
-        pollJob?.cancel()
-        pollJob = null
-        try {
-            gatt?.disconnect()
-            gatt?.close()
-        } catch (_: Exception) {}
+    @Synchronized
+    fun disconnect(reason: String = "Disconnected") {
+        if (_connectionState.value == BleConnectionState.SCANNING) stopScan()
+        connectionTimeout?.cancel()
+        connectionTimeout = null
+        writeTimeout?.cancel()
+        modeWriter?.cancel()
+        profileModes = null
+        expectedModes = null
+        val previous = gatt
         gatt = null
         rxChar = null
+        pollJob?.cancel()
+        pollJob = null
         _connectionState.value = BleConnectionState.DISCONNECTED
-        _statusBanner.value = "Disconnected"
+        _connectedName.value = ""
+        _statusBanner.value = reason
+        // Never show a previous controller's readings or write its raw payload to a new GATT.
+        _values.value = VescValues()
+        _dash.value = null
+        _setup.value = null
+        _bms.value = BmsValues()
+        _mcConf.value = null
+        _appConf.value = null
+        _mcDefaults.value = null
+        _appDefaults.value = null
+        _fwInfo.value = FwInfo()
+        _openMi.value = OpenMiSettings()
+        _modesRead.value = false
+        try {
+            previous?.disconnect()
+            previous?.close()
+        } catch (_: SecurityException) {}
+    }
+
+    private fun startConnectionTimeout(session: BluetoothGatt) {
+        connectionTimeout?.cancel()
+        connectionTimeout = scope.launch {
+            delay(15_000)
+            synchronized(this@VescBleClient) {
+                if (gatt === session && _connectionState.value == BleConnectionState.CONNECTING)
+                    disconnect("Connection timed out")
+            }
+        }
     }
 
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (g !== gatt) return
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                g.discoverServices()
+                stopScan()
+                _connectionState.value = BleConnectionState.CONNECTING
+                _statusBanner.value = "Connecting…"
+                startConnectionTimeout(g)
+                if (!g.discoverServices()) disconnect("Could not discover BLE services")
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                pollJob?.cancel()
-                rxChar = null
-                _connectionState.value = BleConnectionState.DISCONNECTED
-                _statusBanner.value = "Disconnected"
+                disconnect()
             }
         }
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (g !== gatt) return
             val svc = g.getService(NUS_SERVICE)
-            if (svc == null) {
-                _statusBanner.value = "NUS service not found"
-                disconnect()
+            if (svc?.getCharacteristic(NUS_RX) == null || svc.getCharacteristic(NUS_TX) == null) {
+                disconnect("NUS service not found")
                 return
             }
             rxChar = svc.getCharacteristic(NUS_RX)
@@ -197,6 +284,7 @@ class VescBleClient(private val context: Context) {
                     }
                 }
             }
+            connectionTimeout?.cancel()
             _connectionState.value = BleConnectionState.CONNECTED
             _statusBanner.value = "Connected"
             startPolling()
@@ -207,7 +295,7 @@ class VescBleClient(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
-            if (characteristic.uuid == NUS_TX) {
+            if (g === gatt && characteristic.uuid == NUS_TX) {
                 parser.feed(value)
             }
         }
@@ -217,7 +305,7 @@ class VescBleClient(private val context: Context) {
             g: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic
         ) {
-            if (characteristic.uuid == NUS_TX) {
+            if (g === gatt && characteristic.uuid == NUS_TX) {
                 @Suppress("DEPRECATION")
                 val v = characteristic.value ?: return
                 parser.feed(v)
@@ -243,6 +331,10 @@ class VescBleClient(private val context: Context) {
                     delay(45)
                     sendCommand(byteArrayOf(VescCommands.COMM_BMS_GET_VALUES.toByte()))
                 }
+                if (tick % 5 == 2) {
+                    delay(45)
+                    sendCommand(byteArrayOf(VescCommands.COMM_GET_VALUES_SETUP.toByte()))
+                }
                 if (tick % 3 == 1) {
                     delay(45)
                     sendCommand(byteArrayOf(VescCommands.CAMILO_TO_DASH.toByte()))
@@ -259,23 +351,37 @@ class VescBleClient(private val context: Context) {
         val rx = rxChar ?: return
         val framed = VescProtocol.pack(payload)
         scope.launch {
-            var offset = 0
-            while (offset < framed.size) {
-                val end = minOf(offset + 20, framed.size)
-                val chunk = framed.copyOfRange(offset, end)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    g.writeCharacteristic(rx, chunk, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
-                } else {
-                    @Suppress("DEPRECATION")
-                    rx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                    @Suppress("DEPRECATION")
-                    rx.value = chunk
-                    @Suppress("DEPRECATION")
-                    g.writeCharacteristic(rx)
+            // A poll or another shortcut must not insert packets into a multi-chunk config.
+            writeMutex.withLock {
+                if (g !== gatt) return@launch
+                try {
+                    writeFrame(g, rx, framed)
+                    delay(10)
+                } catch (_: SecurityException) {
+                    if (g === gatt) disconnect("Bluetooth permission required")
                 }
-                offset = end
-                if (offset < framed.size) delay(10)
             }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun writeFrame(g: BluetoothGatt, rx: BluetoothGattCharacteristic, framed: ByteArray) {
+        var offset = 0
+        while (offset < framed.size && g === gatt) {
+            val end = minOf(offset + 20, framed.size)
+            val chunk = framed.copyOfRange(offset, end)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                g.writeCharacteristic(rx, chunk, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+            } else {
+                @Suppress("DEPRECATION")
+                rx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                @Suppress("DEPRECATION")
+                rx.value = chunk
+                @Suppress("DEPRECATION")
+                g.writeCharacteristic(rx)
+            }
+            offset = end
+            if (offset < framed.size) delay(10)
         }
     }
 
@@ -283,22 +389,53 @@ class VescBleClient(private val context: Context) {
         sendCommand(byteArrayOf(VescCommands.COMM_GET_MCCONF.toByte()))
     }
 
+    private fun awaitWrite(kind: String) {
+        val pending = "Waiting for $kind ACK"
+        _statusBanner.value = pending
+        writeTimeout?.cancel()
+        writeTimeout = scope.launch {
+            delay(6000)
+            synchronized(this@VescBleClient) {
+                if (isActive && _statusBanner.value == pending) {
+                    profileModes = null
+                    expectedModes = null
+                    _statusBanner.value = "Write unconfirmed: $kind"
+                }
+            }
+        }
+    }
+
     fun writeMcConf(conf: McConfPatch) {
-        val payload = McConfCodec.encodeForSetMcconf(conf)
-        sendCommand(payload)
-        _mcConf.value = conf
-        _statusBanner.value = "Motor config written to Flash"
+        writeMotor(conf, null)
+    }
+
+    @Synchronized
+    fun writeMotor(conf: McConfPatch, modes: OpenMiSettings?): Boolean {
+        if (_connectionState.value != BleConnectionState.CONNECTED ||
+            _statusBanner.value.startsWith("Waiting for ") || (modes != null && !_modesRead.value) ||
+            conf.rawPayload !== _mcConf.value?.rawPayload || conf.rawPayload.size != McConfCodec.EXPECTED_LENGTH) return false
+        profileModes = modes
+        awaitWrite("MCCONF")
+        sendCommand(McConfCodec.encodeForSetMcconf(conf))
+        return true
+    }
+
+    fun requestDefaults(motor: Boolean) {
+        val cmd = if (motor) VescCommands.COMM_GET_MCCONF_DEFAULT else VescCommands.COMM_GET_APPCONF_DEFAULT
+        sendCommand(byteArrayOf(cmd.toByte()))
     }
 
     fun requestAppConf() {
         sendCommand(byteArrayOf(VescCommands.COMM_GET_APPCONF.toByte()))
     }
 
+    @Synchronized
     fun writeAppConf(conf: AppConfPatch) {
-        val payload = AppConfCodec.encodeForSetAppconf(conf)
-        sendCommand(payload)
-        _appConf.value = conf
-        _statusBanner.value = "App config written to Flash"
+        if (_statusBanner.value.startsWith("Waiting for ")) return
+        if (_connectionState.value != BleConnectionState.CONNECTED ||
+            conf.rawPayload !== _appConf.value?.rawPayload || conf.rawPayload.size != AppConfCodec.EXPECTED_LENGTH) return
+        awaitWrite("APPCONF")
+        sendCommand(AppConfCodec.encodeForSetAppconf(conf))
     }
 
     fun sendTerminalCmd(cmd: String) {
@@ -310,19 +447,28 @@ class VescBleClient(private val context: Context) {
         appendTerminal("> $cmd")
     }
 
+    @Synchronized
     fun saveOpenMiSettings(cfg: OpenMiSettings) {
-        _openMi.value = cfg
-        scope.launch {
-            sendTerminalCmd("mode 1 ${cfg.ecoKmh} ${cfg.ecoAmp}")
-            delay(360)
-            sendTerminalCmd("mode 2 ${cfg.driveKmh} ${cfg.driveAmp}")
-            delay(360)
-            sendTerminalCmd("mode 3 ${cfg.sportKmh} ${cfg.sportAmp}")
-            delay(360)
-            sendTerminalCmd("kick ${cfg.kickstartKmh}")
-            delay(360)
-            sendTerminalCmd("cruise ${cfg.cruiseMode} ${cfg.cruiseDelaySec} ${if (cfg.cruiseBeep) 1 else 0}")
-            _statusBanner.value = "OpenMi settings saved"
+        val session = gatt ?: return
+        if (!_modesRead.value || _statusBanner.value.startsWith("Waiting for ")) return
+        val changes = OpenMiModes.changes(_openMi.value, cfg)
+        if (changes.isEmpty()) return
+        expectedModes = cfg
+        awaitWrite("OpenMi")
+        modeWriter = scope.launch {
+            for (cmd in changes) {
+                synchronized(this@VescBleClient) {
+                    if (gatt !== session || expectedModes !== cfg) return@launch
+                    sendTerminalCmd(cmd)
+                }
+                delay(360)
+            }
+            synchronized(this@VescBleClient) {
+                if (gatt !== session) return@launch
+                sendTerminalCmd("mode")
+                // Mode commands also change the controller's raw MCCONF.
+                requestMcConf()
+            }
         }
     }
 
@@ -331,6 +477,7 @@ class VescBleClient(private val context: Context) {
         _terminalLines.value = list
     }
 
+    @Synchronized
     private fun handlePacket(pl: ByteArray) {
         if (pl.isEmpty()) return
         when (pl[0].toInt() and 0xFF) {
@@ -341,8 +488,15 @@ class VescBleClient(private val context: Context) {
                     wheelDiamM = mc?.wheelDiameterM ?: 0.241f,
                     poles = mc?.motorPoles ?: 30
                 ) ?: return
-                val battPct = _bms.value.socPct.takeIf { it > 0f } ?: _dash.value.batteryPct.toFloat()
+                val battPct = _bms.value.takeIf { it.cellsMv.isNotEmpty() }?.socPct ?: _dash.value?.batteryPct?.toFloat() ?: 0f
                 _values.value = parsed.copy(batteryLevel = battPct)
+            }
+            VescCommands.COMM_GET_VALUES_SETUP -> VescProtocol.parseSetup(pl)?.let { _setup.value = it }
+            VescCommands.COMM_GET_MCCONF_DEFAULT -> {
+                McConfCodec.decode(pl.copyOfRange(1, pl.size))?.let { _mcDefaults.value = it }
+            }
+            VescCommands.COMM_GET_APPCONF_DEFAULT -> {
+                AppConfCodec.decode(pl.copyOfRange(1, pl.size))?.let { _appDefaults.value = it }
             }
             VescCommands.COMM_BMS_GET_VALUES -> {
                 VescProtocol.parseBmsValues(pl)?.let { _bms.value = it }
@@ -368,13 +522,22 @@ class VescBleClient(private val context: Context) {
                 McConfCodec.decode(pl)?.let { _mcConf.value = it }
             }
             VescCommands.COMM_SET_MCCONF -> {
+                if (_statusBanner.value != "Waiting for MCCONF ACK") return
+                writeTimeout?.cancel()
                 _statusBanner.value = "MCCONF ACK OK"
+                val modes = profileModes
+                profileModes = null
+                requestMcConf()
+                if (modes != null) saveOpenMiSettings(modes)
             }
             VescCommands.COMM_GET_APPCONF -> {
                 AppConfCodec.decode(pl)?.let { _appConf.value = it }
             }
             VescCommands.COMM_SET_APPCONF -> {
+                if (_statusBanner.value != "Waiting for APPCONF ACK") return
+                writeTimeout?.cancel()
                 _statusBanner.value = "APPCONF ACK OK"
+                requestAppConf()
             }
             VescCommands.COMM_PRINT -> {
                 val text = String(pl, 1, pl.size - 1, Charsets.UTF_8).trim()
@@ -387,21 +550,13 @@ class VescBleClient(private val context: Context) {
     }
 
     private fun parseOpenMiTerminalReply(text: String) {
-        val modeRx = Regex("""1\(ECO\)=(\d+)\s*kmh\s*(\d+)[A%].*2\(D\)=(\d+)\s*kmh\s*(\d+)[A%].*3\(S\)=(\d+)\s*kmh\s*(\d+)[A%]""")
-        val m = modeRx.find(text) ?: return
-        val kick = Regex("""Kick=(\d+)\s*kmh""").find(text)?.groupValues?.get(1)?.toIntOrNull()
-        val cruise = Regex("""Cruise=(\d+),\s*Delay=(\d+),\s*Beep=(\d+)""").find(text)
-        _openMi.value = OpenMiSettings(
-            ecoKmh = m.groupValues[1].toInt(),
-            ecoAmp = m.groupValues[2].toInt(),
-            driveKmh = m.groupValues[3].toInt(),
-            driveAmp = m.groupValues[4].toInt(),
-            sportKmh = m.groupValues[5].toInt(),
-            sportAmp = m.groupValues[6].toInt(),
-            kickstartKmh = kick ?: _openMi.value.kickstartKmh,
-            cruiseMode = cruise?.groupValues?.get(1)?.toIntOrNull() ?: _openMi.value.cruiseMode,
-            cruiseDelaySec = cruise?.groupValues?.get(2)?.toIntOrNull() ?: _openMi.value.cruiseDelaySec,
-            cruiseBeep = (cruise?.groupValues?.get(3)?.toIntOrNull() ?: 1) != 0
-        )
+        if (!text.startsWith("Modes:")) return
+        val received = OpenMiModes.parse(text)
+        _modesRead.value = received != null
+        if (received != null) _openMi.value = received
+        val expected = expectedModes ?: return
+        writeTimeout?.cancel()
+        expectedModes = null
+        _statusBanner.value = if (received == expected) "OpenMi ACK OK" else "Write unconfirmed: OpenMi"
     }
 }

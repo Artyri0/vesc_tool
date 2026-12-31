@@ -68,15 +68,15 @@ def main():
 
     try:
         maps_ok = False
-        for tab, label in [("Ride", "OpenMi Ride"), ("Map 3D", "Open CSV"), ("BMS", "PACK"), ("Config", "Motor Cfg")]:
-            if tab != "Ride" or not args.ci_pixel:
+        for tab, label in [("Start", "Tools"), ("RT Data", "ODOMETER"), ("Map 3D", "Open CSV"), ("BMS", "PACK"), ("Config", "Current & Duty")]:
+            if tab != "Start" or not args.ci_pixel:
                 target = find(tab)
                 if target is None:
-                    # AVD only, 1080 x 2400 at 420 dpi. Selected item expands on the left.
-                    target = ({"Map 3D": "520", "BMS": "670", "Config": "795"}[tab], "2190")
+                    # AVD only, 1080 x 2400 at 420 dpi. Five equally sized toolbar slots.
+                    target = ({"RT Data": "388", "Map 3D": "540", "BMS": "692", "Config": "845"}[tab], "2232")
                 adb("shell", "input", "tap", *target)
                 time.sleep(2)
-            if not args.ci_pixel and tab != "Ride":
+            if not args.ci_pixel and tab != "Start":
                 find(label)
             if tab == "Map 3D":
                 for _ in range(25):
@@ -104,7 +104,7 @@ def main():
         print(log("-s", "OpenMiMap"))
         print("Crash buffer:", crashes or "empty")
         if crashes or pid not in adb("shell", "pidof", PACKAGE).split():
-            raise RuntimeError("OpenMi Ride crashed or restarted")
+            raise RuntimeError("VESC Tool MI crashed or restarted")
 
 
 if __name__ == "__main__":

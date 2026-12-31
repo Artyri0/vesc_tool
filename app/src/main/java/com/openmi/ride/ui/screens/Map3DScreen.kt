@@ -6,12 +6,17 @@ import android.net.Uri
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openmi.ride.MainViewModel
 import com.openmi.ride.location.HeatMetric
@@ -40,6 +46,7 @@ import com.openmi.ride.location.RidePoint
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
@@ -78,7 +85,7 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
     val darkMap by vm.darkMap.collectAsStateWithLifecycle()
     val tilt3D by vm.tilt3D.collectAsStateWithLifecycle()
 
-    var followGps by remember { mutableStateOf(true) }
+    var followGps by remember { mutableStateOf(points.isEmpty() || recording) }
     var mapLibre by remember { mutableStateOf<MapLibreMap?>(null) }
     // The effect must own the exact instance used as its key. Publishing the view
     // through mutable state in AndroidView.factory can dispose it on the next frame.
@@ -92,20 +99,23 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
     var loadError by remember { mutableStateOf<String?>(null) }
     var waiting by remember { mutableStateOf(true) }
 
+    val scope = rememberCoroutineScope()
     val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()?.let { text ->
-                if (vm.tracker.loadCsvText(text)) {
-                    followGps = false
-                }
+        if (uri != null) scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
+                        vm.tracker.loadCsvText(it.readText())
+                    } == true
+                }.getOrDefault(false)
             }
+            if (loaded) followGps = false else vm.showToast("Could not load a GPS route")
         }
     }
 
-    LaunchedEffect(Unit) {
-        vm.tracker.startGps()
+    LifecycleStartEffect(vm.tracker) {
+        vm.tracker.showGps()
+        onStopOrDispose { vm.tracker.hideGps() }
     }
 
     val initialGps by rememberUpdatedState(gps)
@@ -267,6 +277,22 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
         }
     }
 
+    // Frame a saved ride once. GPS updates and manual panning must not reset the camera.
+    val routePadding = with(LocalDensity.current) { 54.dp.roundToPx() }
+    LaunchedEffect(points, loadedStyle, recording, followGps) {
+        val map = mapLibre ?: return@LaunchedEffect
+        if (recording || followGps || points.isEmpty() || loadedStyle == null) return@LaunchedEffect
+        val first = points.first()
+        val camera = if (points.size == 1) {
+            CameraUpdateFactory.newLatLngZoom(LatLng(first.lat, first.lon), 16.5)
+        } else {
+            val bounds = LatLngBounds.Builder()
+            points.forEach { bounds.include(LatLng(it.lat, it.lon)) }
+            CameraUpdateFactory.newLatLngBounds(bounds.build(), routePadding)
+        }
+        map.moveCamera(camera)
+    }
+
     // Update live GPS dot and follow camera
     LaunchedEffect(gps.lat, gps.lon, gps.hasFix, followGps, loadedStyle) {
         val map = mapLibre ?: return@LaunchedEffect
@@ -286,7 +312,12 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
 
     val cs = MaterialTheme.colorScheme
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val font = LocalDensity.current.fontScale
+        val short = maxHeight - clearance < 560.dp
+        val controls = if (short) 60.dp else 0.dp
+        val compact = maxWidth - controls < 360.dp * font
+        val tiny = maxWidth - controls < 300.dp * font
         key(mapView) {
             AndroidView(modifier = Modifier.fillMaxSize(), factory = { mapView })
         }
@@ -296,7 +327,7 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(start = 12.dp, end = 12.dp + controls, top = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
@@ -307,14 +338,14 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (compact) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     HeatMetric.entries.forEach { m ->
                         val selected = metric == m
                         Box(
-                            modifier = Modifier
-                                .weight(1f)
+                            modifier = (if (compact) Modifier.widthIn(min = 68.dp * font) else Modifier.weight(1f))
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (selected) cs.primaryContainer else Color.Transparent)
@@ -344,7 +375,7 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
                 ) {
                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = String.format("%.1f", gps.gpsSpeedKmh),
+                            text = if (gps.speedAvailable) String.format("%.1f", gps.gpsSpeedKmh) else "—",
                             fontSize = 24.sp,
                             fontWeight = FontWeight.SemiBold,
                             fontFamily = FontFamily.Monospace,
@@ -363,7 +394,7 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
                     )
                     Column {
                         Text(
-                            text = String.format("ESC %.1f", values.speedKmh),
+                            text = if (values.timestampMs > 0) String.format("ESC %.1f", values.speedKmh) else "ESC —",
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace,
                             color = cs.onSurfaceVariant
@@ -413,7 +444,8 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 12.dp),
+                .padding(end = 12.dp, bottom = clearance)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             MapIconBtn(
@@ -449,7 +481,7 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
                     }
                 }
             )
-            if (points.isNotEmpty()) {
+            if (!recording && points.isNotEmpty()) {
                 MapIconBtn(
                     label = "Clr",
                     active = false,
@@ -465,20 +497,24 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, bottom = clearance)
+                .padding(start = 12.dp, end = 12.dp + controls, bottom = clearance)
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = if (short) 6.dp else 14.dp),
+                verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else 10.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.fillMaxWidth().then(
+                        if (compact) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+                    ),
+                    horizontalArrangement = if (compact) Arrangement.spacedBy(14.dp) else Arrangement.SpaceBetween
                 ) {
-                    MapStat("Distance", String.format("%.2f km", summary.distanceKm))
-                    MapStat("Economy", String.format("%.1f Wh/km", summary.avgWhPerKm))
-                    MapStat("Peak", String.format("%.1f km/h", summary.maxSpeedKmh))
-                    MapStat("MOSFET", String.format("%.0f °C", summary.maxTempMos))
+                    val measured = summary.pointCount > 0
+                    MapStat("Distance", if (measured) String.format("%.2f km", summary.distanceKm) else "—")
+                    MapStat("Economy", if (summary.hasEsc && summary.distanceKm > .02f)
+                        String.format("%.1f Wh/km", summary.avgWhPerKm) else "—")
+                    MapStat("Peak", if (measured) String.format("%.1f km/h", summary.maxSpeedKmh) else "—")
+                    MapStat("MOSFET", if (summary.hasEsc) String.format("%.0f °C", summary.maxTempMos) else "—")
                 }
 
                 Row(
@@ -486,29 +522,32 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Button(
-                        onClick = { vm.tracker.toggleRecording() },
+                        onClick = { vm.record() },
                         modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (recording) cs.error else cs.primary
                         )
                     ) {
-                        Icon(
+                        if (!tiny) Icon(
                             if (recording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (recording) "Stop (${summary.pointCount})" else "Record")
+                        if (!tiny) Spacer(Modifier.width(6.dp))
+                        Text(if (recording && tiny) "Stop" else if (recording) "Stop (${summary.pointCount})" else "Record")
                     }
 
                     FilledTonalButton(
+                        enabled = !recording,
                         onClick = { csvPicker.launch(arrayOf("text/*", "application/octet-stream", "*/*")) },
                         modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
+                        if (!tiny) Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        if (!tiny) Spacer(Modifier.width(6.dp))
                         Text("Open CSV")
                     }
                 }

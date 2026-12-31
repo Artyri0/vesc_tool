@@ -33,6 +33,9 @@ data class UserPrefs(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
     val accentPreset: AccentPreset = AccentPreset.COBALT,
+    val signedSpeed: Boolean = true,
+    val preferGps: Boolean = false,
+    val autoConnect: Boolean = false,
     val preferredMac: String = "",
     val preferredName: String = "",
     val profiles: List<RideProfile> = defaultProfiles()
@@ -51,6 +54,9 @@ class UserPrefsRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val ACCENT_PRESET = stringPreferencesKey("accent_preset")
+        val SIGNED_SPEED = booleanPreferencesKey("signed_speed")
+        val PREFER_GPS = booleanPreferencesKey("prefer_gps")
+        val AUTO_CONNECT = booleanPreferencesKey("auto_connect")
         val PREFERRED_MAC = stringPreferencesKey("preferred_mac")
         val PREFERRED_NAME = stringPreferencesKey("preferred_name")
         val PROFILES_RAW = stringPreferencesKey("profiles_raw")
@@ -66,6 +72,9 @@ class UserPrefsRepository(private val context: Context) {
             themeMode = mode,
             dynamicColor = dynamic,
             accentPreset = preset,
+            signedSpeed = p[Keys.SIGNED_SPEED] ?: true,
+            preferGps = p[Keys.PREFER_GPS] ?: false,
+            autoConnect = p[Keys.AUTO_CONNECT] ?: false,
             preferredMac = p[Keys.PREFERRED_MAC] ?: "",
             preferredName = p[Keys.PREFERRED_NAME] ?: "",
             profiles = profiles
@@ -84,8 +93,22 @@ class UserPrefsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.ACCENT_PRESET] = preset.name }
     }
 
+    suspend fun setSpeedDisplay(signed: Boolean, gps: Boolean) {
+        context.dataStore.edit {
+            it[Keys.SIGNED_SPEED] = signed
+            it[Keys.PREFER_GPS] = gps
+        }
+    }
+
+    suspend fun setAutoConnect(enabled: Boolean) {
+        context.dataStore.edit {
+            it[Keys.AUTO_CONNECT] = enabled && !it[Keys.PREFERRED_MAC].isNullOrBlank()
+        }
+    }
+
     suspend fun setPreferredDevice(mac: String, name: String) {
         context.dataStore.edit {
+            if (mac != it[Keys.PREFERRED_MAC]) it[Keys.AUTO_CONNECT] = false
             it[Keys.PREFERRED_MAC] = mac
             it[Keys.PREFERRED_NAME] = name
         }

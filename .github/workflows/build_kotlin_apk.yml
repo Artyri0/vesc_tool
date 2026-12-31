@@ -1,4 +1,4 @@
-name: Build OpenMi Ride (Kotlin + MapLibre 3D APK)
+name: Build VESC Tool MI (Kotlin + MapLibre 3D APK)
 
 on:
   push:
@@ -35,25 +35,26 @@ jobs:
         run: |
           gradle testDebugUnitTest assembleRelease --no-daemon --stacktrace
           mkdir -p release_apk
-          cp app/build/outputs/apk/release/app-release.apk release_apk/OpenMi_Ride_1.0.0.apk
-          ls -lh release_apk/OpenMi_Ride_1.0.0.apk
+          cp app/build/outputs/apk/release/app-release.apk release_apk/VESC_Tool_MI_2.0.0.apk
+          ls -lh release_apk/VESC_Tool_MI_2.0.0.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: openmi_ride_kotlin_apk
-          path: release_apk/OpenMi_Ride_1.0.0.apk
+          path: release_apk/VESC_Tool_MI_2.0.0.apk
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-openmi-kotlin
-          name: "OpenMi Ride 1.0.0 (Kotlin + Compose M3E + MapLibre 3D)"
+          tag_name: v2.0.0-openmi-kotlin
+          name: "VESC Tool MI 2.0.0 (Kotlin + Compose M3E + MapLibre 3D)"
           body: |
-            ### Native Kotlin + Jetpack Compose + MapLibre 3D
-            - **Material 3 Expressive + unslop UI**: Dynamic Color (Material You) + 5 accent presets with spring motion transitions, dark/light theme.
-            - **MapLibre 3D**: `dark_3d.json` + OpenFreeMap Liberty 3D buildings, 2-finger rotation, 3D tilt toggle, `FusedLocationProvider` 1 Hz Doppler GPS speed + anti-spiderweb recording + live heatmap (`Speed`, `Power`, `Current`, `MOSFET`, `Wh/km`) + CSV open/export.
-            - **VESC BLE NUS Core**: live telemetry, 10S BMS cell bars, OpenMi modes (`ECO/DRIVE/SPORT` in Amps, Kickstart, Cruise), live 484-byte patch-preserving `McConf` reader/writer (unit-tested against real scooter `mcconf.bin`), and VESC Terminal.
-          files: release_apk/OpenMi_Ride_1.0.0.apk
+            - Start screen with Bluetooth scanning and optional reconnect to a preferred scooter.
+            - Round RT Data gauges, landscape navigation, compact configuration and 10-cell BMS display.
+            - Add the ride recording tile from Ride logs. Recording saves GPS and available controller data separately.
+            - Android 8+ arm64. This test build uses the CI debug signature. Back up rides before changing installations.
+            - Live controller operation has not been verified on hardware for this build.
+          files: release_apk/VESC_Tool_MI_2.0.0.apk
           draft: false
           prerelease: false

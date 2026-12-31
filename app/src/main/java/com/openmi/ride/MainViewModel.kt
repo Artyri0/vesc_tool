@@ -1,31 +1,29 @@
 package com.openmi.ride
 
 import android.app.Application
+import android.net.Uri
+import com.openmi.ride.location.RideLog
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.openmi.ride.ble.VescBleClient
 import com.openmi.ride.data.RideProfile
 import com.openmi.ride.data.ThemeMode
-import com.openmi.ride.data.UserPrefs
-import com.openmi.ride.data.UserPrefsRepository
 import com.openmi.ride.location.HeatMetric
-import com.openmi.ride.location.RideTracker
 import com.openmi.ride.ui.theme.AccentPreset
-import com.openmi.ride.ui.screens.TripCounter
+import com.openmi.ride.service.RideService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.io.File
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
-    val ble = VescBleClient(application)
-    val tracker = RideTracker(application)
-    private val prefsRepo = UserPrefsRepository(application)
-
-    val userPrefs: StateFlow<UserPrefs> = prefsRepo.prefsFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = UserPrefs()
-    )
+    private val session = (application as OpenMiApp).session
+    val ble = session.ble
+    val tracker = session.tracker
+    private val prefsRepo = session.prefsRepo
+    val userPrefs = session.preferences
+    val tripKm = session.tripKm
+    val autoConnected = session.linkActive.asStateFlow()
 
     private val _heatMetric = MutableStateFlow(HeatMetric.SPEED)
     val heatMetric: StateFlow<HeatMetric> = _heatMetric.asStateFlow()
@@ -36,29 +34,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _tilt3D = MutableStateFlow(true)
     val tilt3D: StateFlow<Boolean> = _tilt3D.asStateFlow()
 
-    private val _toastMessage = MutableStateFlow<String?>(null)
-    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+    private val _toastMessage = session.error
+    val toastMessage = _toastMessage.asStateFlow()
 
-    val startTimeMs: Long = System.currentTimeMillis()
-    private val _tripKm = MutableStateFlow(0f)
-    val tripKm = _tripKm.asStateFlow()
+    init { session.hasActivity = true }
 
-    init {
-        viewModelScope.launch {
-            val trip = TripCounter()
-            ble.values.collect { v ->
-                tracker.updateTelemetry(v)
-                if (v.timestampMs > 0L) _tripKm.value = trip.record(v.distanceKm)
-            }
+    fun setAutoConnect(enabled: Boolean) = viewModelScope.launch {
+        val app = getApplication<Application>()
+        if (enabled) RideService.startLink(app) else RideService.stopLink(app)
+    }
+
+    fun disconnect() {
+        if (session.linkActive.value) RideService.stopLink(getApplication())
+        ble.disconnect()
+    }
+
+    fun record() = RideService.toggleRecording(getApplication())
+
+    fun exportLog(name: String, uri: Uri) = viewModelScope.launch {
+        val app = getApplication<Application>()
+        val ok = withContext(Dispatchers.IO) {
+            runCatching {
+                val folder = RideLog.sessions(tracker.logRoot).first { it.name == name }
+                val stream = requireNotNull(app.contentResolver.openOutputStream(uri, "w"))
+                RideLog.export(folder, stream)
+            }.isSuccess
         }
+        showToast(app.getString(if (ok) R.string.archive_saved else R.string.archive_failed))
+    }
+
+    suspend fun loadRoute(folder: File) = withContext(Dispatchers.IO) {
+        runCatching { tracker.loadCsvText(folder.resolve(RideLog.ROUTE).readText()) }.getOrDefault(false)
     }
 
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { prefsRepo.setThemeMode(mode) }
     fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { prefsRepo.setDynamicColor(enabled) }
     fun setAccentPreset(preset: AccentPreset) = viewModelScope.launch { prefsRepo.setAccentPreset(preset) }
+    fun setSpeedDisplay(signed: Boolean, gps: Boolean) = viewModelScope.launch {
+        prefsRepo.setSpeedDisplay(signed, gps)
+    }
     fun setPreferredDevice(mac: String, name: String) = viewModelScope.launch {
+        if (mac != userPrefs.value.preferredMac && session.linkActive.value) {
+            RideService.stopLink(getApplication())
+        }
         prefsRepo.setPreferredDevice(mac, name)
-        showToast("Preferred: $name")
+        showToast(if (mac.isBlank()) getApplication<Application>().getString(R.string.preferred_removed)
+            else getApplication<Application>().getString(R.string.preferred_saved, name))
     }
 
     fun setHeatMetric(metric: HeatMetric) { _heatMetric.update { metric } }
@@ -68,22 +89,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearToast() { _toastMessage.value = null }
 
     fun applyProfile(profile: RideProfile) {
-        val mc = ble.mcConf.value
-        if (mc != null) {
-            val updated = mc.copy(
-                motorCurrentMax = profile.motorMaxA,
-                batteryCurrentMax = profile.battMaxA,
-                fwCurrentMax = profile.fwMaxA,
-                fwDutyStart = profile.fwDutyPct / 100f
-            )
-            ble.writeMcConf(updated)
-        }
-        val om = ble.openMi.value.copy(
+        val mc = ble.mcConf.value ?: return
+        val updated = mc.copy(
+            motorCurrentMax = profile.motorMaxA,
+            batteryCurrentMax = profile.battMaxA,
+            fwCurrentMax = profile.fwMaxA,
+            fwDutyStart = profile.fwDutyPct / 100f
+        )
+        val modes = ble.openMi.value.copy(
             sportKmh = profile.speedLimitKmh,
             sportAmp = profile.battMaxA.toInt()
         )
-        ble.saveOpenMiSettings(om)
-        showToast("Profile '${profile.name}' applied")
+        if (!ble.writeMotor(updated, modes)) showToast("Read controller settings before applying a profile")
     }
 
     fun addProfile(profile: RideProfile) = viewModelScope.launch {
@@ -97,25 +114,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prefsRepo.saveProfiles(updated)
     }
 
-    fun backupConfigsToLocal(): String {
-        val dir = File(getApplication<Application>().getExternalFilesDir(null), "backups").apply { mkdirs() }
-        var count = 0
-        ble.mcConf.value?.rawPayload?.let {
-            File(dir, "mcconf_backup.bin").writeBytes(it)
-            count++
+    fun backupConfigsToLocal() = viewModelScope.launch {
+        val files = mapOf("mcconf_backup.bin" to ble.mcConf.value?.rawPayload,
+            "appconf_backup.bin" to ble.appConf.value?.rawPayload).filterValues { it != null }
+        if (files.isEmpty()) return@launch showToast("Read configs from scooter first")
+        val result = withContext(Dispatchers.IO) {
+            try {
+                val dir = File(getApplication<Application>().getExternalFilesDir(null), "backups").apply { mkdirs() }
+                files.forEach { (name, bytes) -> dir.resolve(name).writeBytes(requireNotNull(bytes)) }
+                "Backed up ${files.size} configs to ${dir.name}/"
+            } catch (_: java.io.IOException) {
+                "Could not save configuration backups"
+            }
         }
-        ble.appConf.value?.rawPayload?.let {
-            File(dir, "appconf_backup.bin").writeBytes(it)
-            count++
-        }
-        val msg = if (count > 0) "Backed up $count configs to ${dir.name}/" else "Read configs from scooter first"
-        showToast(msg)
-        return msg
+        showToast(result)
     }
 
     override fun onCleared() {
-        ble.disconnect()
-        tracker.stopGps()
+        session.hasActivity = false
+        session.releaseIfUnused()
         super.onCleared()
     }
 }

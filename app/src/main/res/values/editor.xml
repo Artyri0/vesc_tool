@@ -1,0 +1,26 @@
+<resources>
+    <string name="read_cfg">Read</string>
+    <string name="write_cfg">Write</string>
+    <string name="confirm_write">Write %1$s to the controller?</string>
+    <string name="confirm_details">This saves your changes to flash memory.</string>
+    <string name="preview">Preview · Connect and read the controller to write changes.</string>
+    <string name="pending_fields">Check the marked values before writing.</string>
+    <string name="invalid_value">Enter a value from %1$s to %2$s %3$s</string>
+    <string name="number_hint">Range %1$s to %2$s %3$s</string>
+    <string name="decrease">Decrease %1$s</string>
+    <string name="increase">Increase %1$s</string>
+    <string name="help">Help for %1$s</string>
+    <string name="default_value">Default</string>
+    <string name="preview_values">Values shown here are local examples.</string>
+    <string name="unknown_option">Unknown (%1$d)</string>
+    <string name="enabled">On</string>
+    <string name="disabled">Off</string>
+    <string name="close">Close</string>
+    <string name="vesc_source">VESC Tool 7 · Parameter reference</string>
+    <string name="firmware_source">SmartESC · OpenMi terminal commands</string>
+    <string name="openmi_note">The scooter button selects Eco, Drive or Sport. These settings change each mode’s limits.</string>
+    <string name="config_written">Controller acknowledged the write</string>
+    <string name="config_pending">Waiting for confirmation…</string>
+    <string name="incorrect_limits">Check the order of the start and end limits.</string>
+    <string name="config_unconfirmed">Write not confirmed. Read the controller settings again.</string>
+</resources>

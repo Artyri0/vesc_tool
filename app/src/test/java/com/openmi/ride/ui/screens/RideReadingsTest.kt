@@ -7,20 +7,56 @@ import org.junit.Test
 
 class RideReadingsTest {
     @Test fun dialUsesOneScaleForTicksAndMarker() {
-        assertEquals(150f, SpeedScale.angle(-1f), 0.001f)
-        assertEquals(270f, SpeedScale.angle(30f), 0.001f)
-        assertEquals(390f, SpeedScale.angle(100f), 0.001f)
-        for (speed in 0 until 60) {
-            assertEquals(4f, SpeedScale.angle(speed + 1f) - SpeedScale.angle(speed.toFloat()), 0.001f)
+        val dial = GaugeScale.speed(signed = true, peak = 0f)
+        assertEquals(45f, dial.angle(-60f), 0.001f)
+        assertEquals(180f, dial.angle(0f), 0.001f)
+        assertEquals(270f, dial.angle(20f), 0.001f)
+        assertEquals(315f, dial.angle(60f), 0.001f)
+        assertEquals(listOf(-30, -20, -10, 0, 10, 20, 30), dial.marks())
+        for (speed in -30 until 30) {
+            assertEquals(4.5f, dial.angle(speed + 1f) - dial.angle(speed.toFloat()), 0.001f)
         }
-        assertEquals(0f, SpeedScale.fraction(Float.NaN), 0f)
+        assertEquals(0f, dial.fraction(Float.NaN), 0f)
+        assertEquals(45f, GaugeScale.battery.angle(0f), 0f)
+        assertEquals(315f, GaugeScale.battery.angle(100f), 0f)
+    }
+
+    @Test fun signedAndUnsignedSpeedHaveRoomForPeakSpeed() {
+        val signed = GaugeScale.speed(true, 42.3f)
+        assertEquals(-50, signed.min)
+        assertEquals(50, signed.max)
+        assertEquals(180f, signed.angle(0f), .001f)
+        val unsigned = GaugeScale.speed(false, 27f)
+        assertEquals(0, unsigned.min)
+        assertEquals(60, unsigned.max)
+        assertEquals(180f, unsigned.angle(30f), .001f)
     }
 
     @Test fun centeredScalesPreserveDirection() {
-        assertEquals(-0.5f, signedLevel(-30f, 60f), 0f)
-        assertEquals(0f, signedLevel(0f, 100f), 0f)
-        assertEquals(1f, signedLevel(1700f, 1500f), 0f)
-        assertEquals(-1f, signedLevel(-1700f, 1500f), 0f)
+        val current = GaugeScale.current(null)
+        assertEquals(60f, current.angle(-60f), 0f)
+        assertEquals(172.5f, current.angle(0f), 0f)
+        assertEquals(285f, current.angle(60f), 0f)
+        assertEquals(120f, GaugeScale.duty.angle(-100f), 0f)
+        assertEquals(-105f, GaugeScale.duty.angle(100f), 0f)
+        assertEquals(270f, GaugeScale.power(null, null).angle(0f), 0f)
+        assertTrue(GaugeScale.consumption.angle(-8f) < GaugeScale.consumption.angle(0f))
+        assertEquals(-225f, GaugeScale.temperature(100f, true).sweep, 0f)
+        assertEquals(225f, GaugeScale.temperature(75f, false).sweep, 0f)
+    }
+
+    @Test fun firmwareSetsAsymmetricScalesAndNetEnergy() {
+        val mc = requireNotNull(McConfCodec.decode(
+            requireNotNull(javaClass.getResourceAsStream("/mcconf.bin")).use { it.readBytes() }
+        ))
+        val current = GaugeScale.current(mc)
+        val power = GaugeScale.power(mc, 40f)
+        assertEquals(-25, current.min)
+        assertEquals(40, current.max)
+        assertEquals(-1000, power.min)
+        assertEquals(1000, power.max)
+        val values = VescValues(wattHours = 18f, wattHoursCharged = 5f, distanceKm = 2f)
+        assertEquals(6.5f, requireNotNull(values.averageWhKm()), 0f)
     }
 
     @Test fun consumptionRequiresMotionAndRetainsRegen() {

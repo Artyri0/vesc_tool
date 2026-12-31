@@ -4,23 +4,19 @@ import android.Manifest
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
+import androidx.annotation.StringRes
+import androidx.compose.animation.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,177 +24,187 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.abs
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.openmi.ride.ui.screens.BmsScreen
-import com.openmi.ride.ui.screens.ConfigScreen
-import com.openmi.ride.ui.screens.DashboardScreen
-import com.openmi.ride.ui.screens.Map3DScreen
+import com.openmi.ride.ui.screens.*
+import com.openmi.ride.service.RideService
 import com.openmi.ride.ui.theme.OpenMiTheme
-import com.openmi.ride.ui.theme.rememberMorphingShape
 import com.openmi.ride.ui.theme.tactilePressScale
 
-private enum class NavTab(
-    val label: String,
-    val iconInactive: ImageVector,
-    val iconActive: ImageVector
-) {
-    RIDE("Ride", Icons.Outlined.Speed, Icons.Rounded.Speed),
-    MAP("Map 3D", Icons.Outlined.Map, Icons.Rounded.Map),
-    BMS("BMS", Icons.Outlined.BatteryChargingFull, Icons.Rounded.BatteryChargingFull),
-    CONFIG("Config", Icons.Outlined.Tune, Icons.Rounded.Tune)
+private enum class NavTab(@StringRes val label: Int, val icon: ImageVector) {
+    START(R.string.start, Icons.Rounded.Home),
+    RT(R.string.rt_data, Icons.Rounded.Speed),
+    MAP(R.string.map_3d, Icons.Rounded.Map),
+    BMS(R.string.bms, Icons.Rounded.BatteryChargingFull),
+    CONFIG(R.string.config, Icons.Rounded.Tune)
 }
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
-
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        requestRuntimePermissions()
-
+        if (savedInstanceState == null) {
+            val permissions = mutableListOf(
+                Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                permissions += Manifest.permission.BLUETOOTH_SCAN
+                permissions += Manifest.permission.BLUETOOTH_CONNECT
+            }
+            if (Build.VERSION.SDK_INT >= 33) permissions += Manifest.permission.POST_NOTIFICATIONS
+            permLauncher.launch(permissions.toTypedArray())
+        }
         setContent {
             val prefs by vm.userPrefs.collectAsStateWithLifecycle()
-            val toast by vm.toastMessage.collectAsStateWithLifecycle()
-            var selectedTab by rememberSaveable { mutableStateOf(NavTab.RIDE) }
-            val snackbarHostState = remember { SnackbarHostState() }
-
-            LaunchedEffect(toast) {
-                val msg = toast ?: return@LaunchedEffect
-                snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
-                vm.clearToast()
+            LaunchedEffect(prefs.autoConnect, prefs.preferredMac) {
+                if (prefs.autoConnect && prefs.preferredMac.isNotBlank() &&
+                    !vm.autoConnected.value && RideService.hasBluetooth(this@MainActivity)) {
+                    vm.setAutoConnect(true)
+                }
             }
+            OpenMiTheme(prefs.themeMode, prefs.dynamicColor, prefs.accentPreset) {
+                MainScreen(vm)
+            }
+        }
+    }
+}
 
-            OpenMiTheme(
-                themeMode = prefs.themeMode,
-                dynamicColor = prefs.dynamicColor,
-                preset = prefs.accentPreset
-            ) {
-                val cs = MaterialTheme.colorScheme
-                val motion = MaterialTheme.motionScheme
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MainScreen(vm: MainViewModel) {
+    val message by vm.toastMessage.collectAsStateWithLifecycle()
+    val host = remember { SnackbarHostState() }
+    var selected by rememberSaveable { mutableStateOf(NavTab.START) }
+    var config by rememberSaveable { mutableStateOf(ConfigSection.MOTOR) }
+    val openConfig: (ConfigSection) -> Unit = {
+        config = it
+        selected = NavTab.CONFIG
+    }
+    LaunchedEffect(message) {
+        val msg = message ?: return@LaunchedEffect
+        host.showSnackbar(msg, duration = SnackbarDuration.Short)
+        vm.clearToast()
+    }
+    BackHandler(selected != NavTab.START) { selected = NavTab.START }
 
-                Scaffold(
-                    containerColor = cs.surface,
-                    bottomBar = {
-                        Box(Modifier.fillMaxWidth().windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
-                        )) {
-                            // Real M3 Expressive Floating Toolbar navigation hub
-                            HorizontalFloatingToolbar(
-                                expanded = true,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .navigationBarsPadding()
-                                    .padding(top = 10.dp, bottom = 14.dp, start = 8.dp, end = 8.dp),
-                                colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(
-                                    toolbarContainerColor = cs.surfaceContainerHighest,
-                                    toolbarContentColor = cs.onSurface
-                                )
-                            ) {
-                                NavTab.entries.forEach { tab ->
-                                    val selected = selectedTab == tab
-                                    val interaction = remember { MutableInteractionSource() }
-                                    val itemShape = rememberMorphingShape(
-                                        selected = selected,
-                                        restRadius = 24.dp,
-                                        activeRadius = 16.dp
-                                    )
-                                    val bg by animateColorAsState(
-                                        if (selected) cs.primaryContainer else Color.Transparent,
-                                        motion.defaultEffectsSpec(),
-                                        label = "tabBg"
-                                    )
-                                    Row(
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .clip(itemShape)
-                                            .background(bg)
-                                            .tactilePressScale(interaction, pressedScale = 0.93f)
-                                            .clickable(
-                                                interactionSource = interaction,
-                                                indication = null
-                                            ) { selectedTab = tab }
-                                            .padding(horizontal = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) tab.iconActive else tab.iconInactive,
-                                            contentDescription = tab.label,
-                                            tint = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
-                                        )
-                                        if (selected) {
-                                            Text(
-                                                text = tab.label,
-                                                maxLines = 1,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = cs.onPrimaryContainer
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+    val motion = MaterialTheme.motionScheme
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+        val rail = maxWidth >= 600.dp || (maxWidth > maxHeight && maxWidth >= 480.dp)
+        Row {
+            if (rail) TabToolbar(selected, vertical = true) { selected = it }
+            Scaffold(
+                snackbarHost = { SnackbarHost(host) },
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical),
+                bottomBar = {
+                    if (!rail) TabToolbar(selected) { selected = it }
+                }
+            ) { padding ->
+                AnimatedContent(
+                    targetState = selected,
+                    modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
+                    transitionSpec = {
+                        val fade = fadeIn(motion.defaultEffectsSpec())
+                        val enter = if (targetState == NavTab.MAP || initialState == NavTab.MAP) fade
+                        else fade + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.96f)
+                        enter togetherWith fadeOut(motion.fastEffectsSpec())
                     },
-                    snackbarHost = {
-                        SnackbarHost(
-                            hostState = snackbarHostState
-                        )
-                    }
-                ) { innerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                            .padding(top = innerPadding.calculateTopPadding())
-                    ) {
-                        // Expressive spring spatial screen transition (pure fade for MapView to avoid GL transform artifacts)
-                        AnimatedContent(
-                            targetState = selectedTab,
-                            transitionSpec = {
-                                if (targetState == NavTab.MAP || initialState == NavTab.MAP) {
-                                    fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
-                                } else {
-                                    (fadeIn(motion.defaultEffectsSpec()) +
-                                        scaleIn(initialScale = 0.96f, animationSpec = motion.defaultSpatialSpec()))
-                                        .togetherWith(fadeOut(motion.fastEffectsSpec()))
-                                }
-                            },
-                            label = "navTab"
-                        ) { tab ->
-                            val clearance = innerPadding.calculateBottomPadding()
-                            when (tab) {
-                                NavTab.RIDE -> DashboardScreen(vm, clearance)
-                                NavTab.MAP -> Map3DScreen(vm, clearance)
-                                NavTab.BMS -> BmsScreen(vm, clearance)
-                                NavTab.CONFIG -> ConfigScreen(vm, clearance)
-                            }
-                        }
+                    label = "destination"
+                ) { tab ->
+                    val clearance = padding.calculateBottomPadding()
+                    when (tab) {
+                        NavTab.START -> StartScreen(vm, clearance, { selected = NavTab.RT }, { selected = NavTab.MAP }, openConfig)
+                        NavTab.RT -> DashboardScreen(vm, clearance, { selected = NavTab.START },
+                            { openConfig(ConfigSection.OPENMI) })
+                        NavTab.MAP -> Map3DScreen(vm, clearance)
+                        NavTab.BMS -> BmsScreen(vm, clearance)
+                        NavTab.CONFIG -> ConfigScreen(vm, clearance, config, openConfig)
                     }
                 }
             }
         }
     }
+}
 
-    private fun requestRuntimePermissions() {
-        val perms = mutableListOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            perms.add(Manifest.permission.BLUETOOTH_SCAN)
-            perms.add(Manifest.permission.BLUETOOTH_CONNECT)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun TabToolbar(selected: NavTab, vertical: Boolean = false, onSelect: (NavTab) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val indicator = animateFloatAsState(
+        selected.ordinal.toFloat(), motion.defaultSpatialSpec(), label = "tabPosition"
+    )
+    val edge = if (vertical) {
+        Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
+            .padding(horizontal = 6.dp)
+    } else {
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 8.dp)
+    }
+    val colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(
+        toolbarContainerColor = cs.surfaceContainerHigh, toolbarContentColor = cs.onSurface
+    )
+    BoxWithConstraints(edge, contentAlignment = Alignment.Center) {
+        val span = if (vertical) maxHeight else maxWidth
+        val slot = ((span - 40.dp) / NavTab.entries.size).coerceIn(48.dp, 58.dp)
+        // A single moving highlight, independent of the layout and each tab's hit area.
+        val track = Modifier.selectableGroup().drawBehind {
+            val cell = (if (vertical) size.height else size.width) / NavTab.entries.size
+            val position = indicator.value
+            val stretch = abs(position - selected.ordinal).coerceAtMost(1f)
+            val length = cell * (.91f + .15f * stretch)
+            val breadth = (if (vertical) size.width else size.height) * (.96f - .14f * stretch)
+            val location = (position + .5f) * cell
+            val center = if (vertical) Offset(size.width / 2, location) else {
+                Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - location else location, size.height / 2)
+            }
+            val pill = if (vertical) Size(breadth, length) else Size(length, breadth)
+            drawRoundRect(cs.primaryContainer, center - Offset(pill.width * .5f, pill.height * .5f),
+                pill, CornerRadius(breadth * .5f))
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        val icons: @Composable () -> Unit = {
+            NavTab.entries.forEach { tab ->
+                val active = tab == selected
+                val interaction = remember { MutableInteractionSource() }
+                val tint = animateColorAsState(
+                    if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                    motion.fastEffectsSpec(), label = "tabTint"
+                )
+                val scale = animateFloatAsState(
+                    if (active) 1.13f else 1f, motion.fastSpatialSpec(), label = "tabIcon"
+                )
+                Box(
+                    modifier = (if (vertical) Modifier.size(48.dp, slot) else Modifier.size(slot, 48.dp))
+                        .clip(CircleShape).tactilePressScale(interaction, .9f)
+                        .selectable(active, interaction, null, role = Role.Tab) { onSelect(tab) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(tab.icon, contentDescription = stringResource(tab.label), tint = tint.value,
+                        modifier = Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value })
+                }
+            }
         }
-        permLauncher.launch(perms.toTypedArray())
+        if (vertical) {
+            VerticalFloatingToolbar(expanded = true, colors = colors) { Column(track) { icons() } }
+        } else {
+            HorizontalFloatingToolbar(expanded = true, colors = colors) { Row(track) { icons() } }
+        }
     }
 }

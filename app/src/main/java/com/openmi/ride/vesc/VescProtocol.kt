@@ -9,11 +9,14 @@ object VescCommands {
     const val COMM_GET_VALUES: Int = 4
     const val COMM_SET_MCCONF: Int = 13
     const val COMM_GET_MCCONF: Int = 14
+    const val COMM_GET_MCCONF_DEFAULT: Int = 15
     const val COMM_SET_APPCONF: Int = 16
     const val COMM_GET_APPCONF: Int = 17
+    const val COMM_GET_APPCONF_DEFAULT: Int = 18
     const val COMM_TERMINAL_CMD: Int = 20
     const val COMM_PRINT: Int = 21
-    const val COMM_GET_VALUES_SETUP: Int = 50
+    // SmartESC_STM32_v2/common_files/src/VescDatatypes.h: 50 is GET_VALUES_SELECTIVE.
+    const val COMM_GET_VALUES_SETUP: Int = 47
     const val COMM_BMS_GET_VALUES: Int = 96
     const val CAMILO_TO_DASH: Int = 201
 }
@@ -42,6 +45,12 @@ data class VescValues(
 ) {
     val powerW: Float get() = vIn * currentIn
 }
+
+data class SetupReadings(
+    val remainingWh: Float,
+    val odometerMeters: Long,
+    val uptimeMs: Long
+)
 
 data class BmsValues(
     val vTot: Float = 0f,
@@ -175,6 +184,18 @@ object VescProtocol {
         )
     }
 
+    // Full, non-selective SmartESC reply (VescCommand.c, mask bits 19–21).
+    // Reject partial/other layouts instead of reading counters at guessed offsets.
+    fun parseSetup(pl: ByteArray): SetupReadings? {
+        if (pl.size != 70 || pl[0].toInt() != VescCommands.COMM_GET_VALUES_SETUP) return null
+        val bb = ByteBuffer.wrap(pl).order(ByteOrder.BIG_ENDIAN)
+        return SetupReadings(
+            remainingWh = bb.getInt(58) / 1000f,
+            odometerMeters = bb.getInt(62).toLong() and 0xffffffffL,
+            uptimeMs = bb.getInt(66).toLong() and 0xffffffffL
+        )
+    }
+
     fun parseBmsValues(pl: ByteArray): BmsValues? {
         if (pl.size < 27 || (pl[0].toInt() and 0xFF) != VescCommands.COMM_BMS_GET_VALUES) return null
         val bb = ByteBuffer.wrap(pl).order(ByteOrder.BIG_ENDIAN)
@@ -183,8 +204,9 @@ object VescProtocol {
         val vCharge = bb.int / 1_000_000f
         val iIn = bb.int / 1_000_000f
         bb.int // iInIc
-        val ahCnt = bb.int / 1_000_000f
-        val whCnt = bb.int / 1_000_000f
+        // bms_fill_vesc_values uses milliamp-hours and milliwatt-hours.
+        val ahCnt = bb.int / 1000f
+        val whCnt = bb.int / 1000f
         val cellNum = bb.get().toInt() and 0xFF
         if (cellNum <= 0 || cellNum > 24 || pl.size < 26 + cellNum * 2) return null
         val cells = ArrayList<Int>(cellNum)
@@ -247,10 +269,11 @@ object VescProtocol {
     fun parseDashState(pl: ByteArray): DashState? {
         if (pl.size < 8 || (pl[0].toInt() and 0xFF) != VescCommands.CAMILO_TO_DASH) return null
         val rawMode = pl[1].toInt() and 0xFF
-        val mode = when {
-            (rawMode and 0x02) != 0 -> 1 // ECO
-            (rawMode and 0x01) != 0 -> 2 // DRIVE
-            else -> 3                    // SPORT
+        val mode = when (rawMode and 0x07) {
+            2 -> 1 // Eco
+            1 -> 2 // Drive
+            4 -> 3 // Sport
+            else -> 0 // No valid mode bits
         }
         val flags = pl[7].toInt() and 0xFF
         return DashState(

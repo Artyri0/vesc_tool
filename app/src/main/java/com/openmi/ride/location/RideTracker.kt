@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Location
 import android.os.Looper
+import android.os.SystemClock
 import com.google.android.gms.location.*
 import com.openmi.ride.vesc.VescValues
 import kotlinx.coroutines.*
@@ -11,9 +12,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 
 enum class HeatMetric(val label: String, val unit: String, val minLabel: String, val maxLabel: String) {
@@ -44,6 +42,7 @@ data class LiveGpsState(
     val lat: Double = 50.4501,
     val lon: Double = 30.5234,
     val gpsSpeedKmh: Float = 0f,
+    val speedAvailable: Boolean = false,
     val bearingDeg: Float = 0f,
     val accuracyM: Float = 0f,
     val lastFixMs: Long = 0L
@@ -56,6 +55,7 @@ data class RideSummary(
     val maxSpeedKmh: Float = 0f,
     val maxPowerW: Float = 0f,
     val maxTempMos: Float = 0f,
+    val hasEsc: Boolean = false,
     val pointCount: Int = 0
 )
 
@@ -75,6 +75,13 @@ class RideTracker(private val context: Context) {
     private val _recording = MutableStateFlow(false)
     val recording: StateFlow<Boolean> = _recording.asStateFlow()
 
+    val logRoot = File(context.getExternalFilesDir(null) ?: context.filesDir, "rides")
+    private var log: RideLog? = null
+    private val _lastSaved = MutableStateFlow<File?>(null)
+    val lastSaved = _lastSaved.asStateFlow()
+    private val _recordingError = MutableStateFlow(false)
+    val recordingError = _recordingError.asStateFlow()
+    private var screens = 0
     private val _points = MutableStateFlow<List<RidePoint>>(emptyList())
     val points: StateFlow<List<RidePoint>> = _points.asStateFlow()
 
@@ -85,47 +92,62 @@ class RideTracker(private val context: Context) {
     private var lastTelemetry = VescValues()
     private var hasTelemetry = false
     private var baseWh = -1f
-    private var lastLocation: Location? = null
     private var watchdogJob: Job? = null
 
     private val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
         .setMinUpdateIntervalMillis(500L)
-        .setMinUpdateDistanceMeters(1.5f)
         .setWaitForAccurateLocation(false)
         .build()
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            val loc = result.lastLocation ?: return
-            onLocation(loc)
+            if (trackingActive) result.locations.forEach { onLocation(it) }
         }
     }
 
     fun updateTelemetry(v: VescValues) {
         lastTelemetry = v
-        hasTelemetry = true
+        hasTelemetry = v.timestampMs > 0L
+        if (hasTelemetry) log?.telemetry(v)
+    }
+
+    fun showGps() {
+        screens++
+        startGps()
+    }
+
+    fun hideGps() {
+        screens = (screens - 1).coerceAtLeast(0)
+        stopGps()
     }
 
     @SuppressLint("MissingPermission")
-    fun startGps() {
+    private fun startGps() {
         if (trackingActive) return
         try {
-            fused.lastLocation.addOnSuccessListener { loc ->
-                if (loc != null && !_gps.value.hasFix) onLocation(loc)
-            }
             fused.requestLocationUpdates(request, callback, Looper.getMainLooper())
+                .addOnFailureListener { gpsFailed() }
             trackingActive = true
             startSpeedWatchdog()
-        } catch (_: Exception) {}
+        } catch (_: SecurityException) {
+            gpsFailed()
+        }
     }
 
-    fun stopGps() {
-        if (!trackingActive || _recording.value) return
+    private fun gpsFailed() {
+        trackingActive = false
+        watchdogJob?.cancel()
+        if (_recording.value) _recordingError.value = true
+    }
+
+    private fun stopGps() {
+        if (!trackingActive || _recording.value || screens > 0) return
         try {
             fused.removeLocationUpdates(callback)
         } catch (_: Exception) {}
         trackingActive = false
         watchdogJob?.cancel()
+        _gps.value = _gps.value.copy(hasFix = false, speedAvailable = false, gpsSpeedKmh = 0f)
     }
 
     private fun startSpeedWatchdog() {
@@ -134,66 +156,77 @@ class RideTracker(private val context: Context) {
             while (isActive) {
                 delay(1000)
                 val g = _gps.value
-                if (g.hasFix && g.gpsSpeedKmh > 0f && (System.currentTimeMillis() - g.lastFixMs) > 4000L) {
-                    _gps.value = g.copy(gpsSpeedKmh = 0f)
+                if (g.hasFix && SystemClock.elapsedRealtime() - g.lastFixMs > 5000L) {
+                    _gps.compareAndSet(g, g.copy(hasFix = false, speedAvailable = false, gpsSpeedKmh = 0f))
                 }
             }
         }
     }
 
-    fun toggleRecording(): File? {
-        return if (!_recording.value) {
-            baseWh = -1f
-            _points.value = emptyList()
-            _summary.value = RideSummary()
-            startGps()
-            _recording.value = true
-            null
-        } else {
-            _recording.value = false
-            exportCsv()
+    /** Called only after the foreground service has acquired the location service type. */
+    fun startRecording() {
+        if (_recording.value) return
+        clearTrack()
+        _recordingError.value = false
+        _lastSaved.value = null
+        val newLog = RideLog.start(logRoot, scope) { _recordingError.value = true }
+        log = newLog
+        _recording.value = true
+        startGps()
+    }
+
+    fun stopRecording(): Job? {
+        val previous = log ?: return null
+        log = null
+        _recording.value = false
+        stopGps()
+        return previous.finish().apply {
+            invokeOnCompletion {
+                if (!_recordingError.value && !_recording.value) _lastSaved.value = previous.folder
+            }
         }
     }
 
     fun clearTrack() {
+        if (_recording.value) return
         _points.value = emptyList()
         _summary.value = RideSummary()
         baseWh = -1f
     }
 
     private fun onLocation(loc: Location) {
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
+        val fixTime = loc.elapsedRealtimeNanos / 1_000_000L
+        if (now - fixTime > 5000L || fixTime <= _gps.value.lastFixMs) return
         val acc = if (loc.hasAccuracy()) loc.accuracy else 50f
         val prevG = _gps.value
 
-        var spdKmh = prevG.gpsSpeedKmh
-        if (loc.hasSpeed() && acc <= MAX_ACCURACY_M && loc.speed in 0f..28f) {
+        val validSpeed = loc.hasSpeed() && acc <= MAX_ACCURACY_M && loc.speed in 0f..28f
+        var spdKmh = 0f
+        if (validSpeed) {
             val raw = loc.speed * 3.6f
             spdKmh = if (raw < 0.8f) 0f else (0.65f * raw + 0.35f * prevG.gpsSpeedKmh)
-        } else if (acc > MAX_ACCURACY_M) {
-            spdKmh = 0f
         }
 
         val brg = if (loc.hasBearing() && spdKmh > 2.5f) loc.bearing else prevG.bearingDeg
         _gps.value = LiveGpsState(
-            hasFix = true,
+            hasFix = acc <= MAX_ACCURACY_M,
+            speedAvailable = validSpeed,
             lat = loc.latitude,
             lon = loc.longitude,
             gpsSpeedKmh = spdKmh,
             bearingDeg = brg,
             accuracyM = acc,
-            lastFixMs = now
+            lastFixMs = fixTime
         )
 
         if (!_recording.value || acc > MAX_ACCURACY_M) {
-            lastLocation = loc
             return
         }
 
         val stationary = hasTelemetry && lastTelemetry.speedKmh < 1.0f && spdKmh < 1.5f
         val currentList = _points.value
         if (stationary && currentList.isNotEmpty()) {
-            lastLocation = loc
             return
         }
 
@@ -205,11 +238,9 @@ class RideTracker(private val context: Context) {
             }
             segDist = prevLoc.distanceTo(loc)
             if (segDist < MIN_STEP_M || segDist > MAX_JUMP_M) {
-                lastLocation = loc
                 return
             }
         }
-        lastLocation = loc
 
         if (hasTelemetry && baseWh < 0f) baseWh = lastTelemetry.wattHours
         val whUsed = if (hasTelemetry) (lastTelemetry.wattHours - baseWh).coerceAtLeast(0f) else 0f
@@ -225,7 +256,7 @@ class RideTracker(private val context: Context) {
         }
 
         val pt = RidePoint(
-            timestampMs = now,
+            timestampMs = loc.time,
             lat = loc.latitude,
             lon = loc.longitude,
             gpsSpeedKmh = spdKmh,
@@ -239,6 +270,7 @@ class RideTracker(private val context: Context) {
             whPerKm = localWhKm
         )
 
+        log?.location(pt)
         val updated = currentList + pt
         _points.value = updated
         recomputeSummary(updated)
@@ -258,38 +290,18 @@ class RideTracker(private val context: Context) {
             maxSpeedKmh = list.maxOf { maxOf(it.escSpeedKmh, it.gpsSpeedKmh) },
             maxPowerW = list.maxOf { it.powerW },
             maxTempMos = list.maxOf { it.tempMos },
+            hasEsc = list.any { it.vIn > 0f },
             pointCount = list.size
         )
     }
 
-    fun exportCsv(): File? {
-        val list = _points.value
-        if (list.isEmpty()) return null
-        val dir = File(context.getExternalFilesDir(null), "rides").apply { mkdirs() }
-        val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
-        val file = File(dir, "openmi_$stamp.csv")
-        file.bufferedWriter().use { w ->
-            w.write("ms_today;input_voltage;temp_mos_max;current_in;watt_hours_used;speed_meters_per_sec;gnss_lat;gnss_lon;gnss_gVel\n")
-            for (p in list) {
-                w.write(
-                    String.format(
-                        Locale.US,
-                        "%d;%.2f;%.1f;%.2f;%.3f;%.3f;%.7f;%.7f;%.3f\n",
-                        p.timestampMs % 86_400_000L,
-                        p.vIn, p.tempMos, p.currentIn, p.whUsed,
-                        p.escSpeedKmh / 3.6f, p.lat, p.lon, p.gpsSpeedKmh / 3.6f
-                    )
-                )
-            }
-        }
-        return file
-    }
-
     fun loadCsvText(text: String): Boolean {
+        if (_recording.value) return false
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         if (lines.size < 2) return false
         val sep = if (lines[0].contains(';')) ';' else ','
         val hdr = lines[0].split(sep).map { it.trim() }
+        val iTime = hdr.indexOf("timestamp_ms")
         val iLat = hdr.indexOf("gnss_lat")
         val iLon = hdr.indexOf("gnss_lon")
         if (iLat < 0 || iLon < 0) return false
@@ -312,6 +324,7 @@ class RideTracker(private val context: Context) {
             if (cols.size <= maxOf(iLat, iLon)) continue
             val lat = cols[iLat].toDoubleOrNull() ?: continue
             val lon = cols[iLon].toDoubleOrNull() ?: continue
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
             if (abs(lat) < 0.0001 && abs(lon) < 0.0001) continue
 
             if (hasPrev) {
@@ -342,7 +355,7 @@ class RideTracker(private val context: Context) {
 
             loaded.add(
                 RidePoint(
-                    timestampMs = idx.toLong(),
+                    timestampMs = cols.getOrNull(iTime)?.toLongOrNull() ?: idx.toLong(),
                     lat = lat,
                     lon = lon,
                     gpsSpeedKmh = abs(colF(iGVel)) * 3.6f,
@@ -357,7 +370,7 @@ class RideTracker(private val context: Context) {
                 )
             )
         }
-        if (loaded.isEmpty()) return false
+        if (loaded.isEmpty() || _recording.value) return false
         _points.value = loaded
         recomputeSummary(loaded)
         return true

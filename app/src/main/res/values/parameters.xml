@@ -1,0 +1,171 @@
+<resources>
+    <string-array name="motor_types">
+        <item>BLDC</item>
+        <item>DC</item>
+        <item>FOC</item>
+    </string-array>
+    <string-array name="sensors">
+        <item>Sensorless</item>
+        <item>Sensored</item>
+        <item>Hybrid</item>
+    </string-array>
+    <string-array name="foc_sensors">
+        <item>Sensorless</item>
+        <item>Encoder</item>
+        <item>Hall sensors</item>
+        <item>HFI</item>
+    </string-array>
+    <string-array name="app_types">
+        <item>No app</item>
+        <item>PPM</item>
+        <item>ADC</item>
+        <item>UART</item>
+        <item>PPM + UART</item>
+        <item>ADC + UART</item>
+        <item>Nunchuk</item>
+        <item>NRF</item>
+        <item>Custom</item>
+        <item>Balance</item>
+        <item>PAS</item>
+        <item>ADC + PAS</item>
+    </string-array>
+    <string-array name="adc_types">
+        <item>Off</item>
+        <item>Current</item>
+        <item>Current · reverse center</item>
+        <item>Current · reverse button</item>
+        <item>Current · reverse button, brake ADC2</item>
+        <item>Current · reverse button, brake center</item>
+        <item>Current · no reverse, brake center</item>
+        <item>Current · no reverse, brake button</item>
+        <item>Current · no reverse, brake ADC2</item>
+        <item>Duty</item>
+        <item>Duty · reverse center</item>
+        <item>Duty · reverse button</item>
+        <item>PID</item>
+        <item>PID · reverse center</item>
+        <item>PID · reverse button</item>
+    </string-array>
+    <string-array name="cruise_modes">
+        <item>Off</item>
+        <item>Time hold</item>
+        <item>Double tap</item>
+    </string-array>
+    <string name="page_general">General</string>
+    <string name="param_motor_type">Motor type</string>
+    <string name="help_motor_type">Selects the motor control method encoded in the configuration. SmartESC hardware determines which methods are implemented.</string>
+    <string name="param_sensor_mode">Sensor mode</string>
+    <string name="help_sensor_mode">Selects sensorless, sensored or hybrid commutation for BLDC. FOC uses a separate sensor setting.</string>
+    <string name="param_foc_sensor_mode">FOC sensor mode</string>
+    <string name="help_foc_sensor_mode">Selects how field-oriented control obtains the rotor position.</string>
+    <string name="page_limits">Current &amp; Duty</string>
+    <string name="param_l_current_max">Motor current</string>
+    <string name="help_l_current_max">Upper motor phase current limit for acceleration.</string>
+    <string name="param_l_current_min">Motor brake</string>
+    <string name="help_l_current_min">Negative motor phase current limit during braking.</string>
+    <string name="param_l_in_current_max">Battery current</string>
+    <string name="help_l_in_current_max">Maximum current drawn from the battery. This is the input current at the controller.</string>
+    <string name="param_l_in_current_min">Battery regen</string>
+    <string name="help_l_in_current_min">Negative limit for current returned to the battery during regenerative braking.</string>
+    <string name="param_l_abs_current_max">Absolute current</string>
+    <string name="help_l_abs_current_max">Threshold for the absolute overcurrent fault.</string>
+    <string name="param_l_max_duty">Max duty</string>
+    <string name="help_l_max_duty">Upper limit on the PWM duty cycle.</string>
+    <string name="param_l_duty_start">Duty limit start</string>
+    <string name="help_l_duty_start">Duty cycle at which the controller begins reducing current as speed rises.</string>
+    <string name="page_temperature">Voltage &amp; Temp</string>
+    <string name="param_l_battery_cut_start">Battery cut start</string>
+    <string name="help_l_battery_cut_start">When pack voltage drops to this point, the controller begins reducing the current it draws.</string>
+    <string name="param_l_battery_cut_end">Battery cut end</string>
+    <string name="help_l_battery_cut_end">Pack voltage below which the controller stops drawing drive current.</string>
+    <string name="param_l_temp_fet_start">MOSFET start</string>
+    <string name="help_l_temp_fet_start">MOSFET temperature at which motor current starts to decrease.</string>
+    <string name="param_l_temp_fet_end">MOSFET end</string>
+    <string name="help_l_temp_fet_end">Upper MOSFET temperature limit for the overtemperature fault.</string>
+    <string name="param_l_temp_motor_start">Motor temp start</string>
+    <string name="help_l_temp_motor_start">Motor temperature at which current reduction begins.</string>
+    <string name="param_l_temp_motor_end">Motor temp end</string>
+    <string name="help_l_temp_motor_end">Upper motor temperature limit for the overtemperature fault.</string>
+    <string name="page_foc">FOC &amp; Field Weakening</string>
+    <string name="param_foc_fw_current_max">FW current</string>
+    <string name="help_foc_fw_current_max">Maximum field weakening current.</string>
+    <string name="param_foc_fw_duty_start">FW duty start</string>
+    <string name="help_foc_fw_duty_start">Field weakening starts at this percentage of maximum duty.</string>
+    <string name="param_foc_fw_ramp_time">FW ramp time</string>
+    <string name="help_foc_fw_ramp_time">Minimum time for the field weakening current to ramp up.</string>
+    <string name="param_foc_motor_r">Resistance</string>
+    <string name="help_foc_motor_r">Resistance of a motor phase winding.</string>
+    <string name="param_foc_motor_l">Inductance</string>
+    <string name="help_foc_motor_l">Mean inductance of the motor’s direct and quadrature axes.</string>
+    <string name="param_foc_motor_flux_linkage">Flux linkage</string>
+    <string name="help_foc_motor_flux_linkage">Magnetic flux linkage of the motor, displayed in milliwebers.</string>
+    <string name="page_hall">Hall Sensors</string>
+    <string name="param_foc_hall_table">Hall state</string>
+    <string name="help_foc_hall_table">This byte belongs to the selected three-bit Hall sensor state. SmartESC stores all eight entries as raw bytes, including 255.</string>
+    <string name="page_setup">Additional Info</string>
+    <string name="param_si_motor_poles">Motor poles</string>
+    <string name="help_si_motor_poles">Total number of magnetic poles used to convert electrical RPM to wheel speed and distance.</string>
+    <string name="param_si_wheel_diameter">Wheel diameter</string>
+    <string name="help_si_wheel_diameter">Outside diameter of the driven wheel, including the tire.</string>
+    <string name="param_si_battery_cells">Series cells</string>
+    <string name="help_si_battery_cells">Number of cells in series in the battery pack.</string>
+    <string name="param_si_battery_ah">Capacity</string>
+    <string name="help_si_battery_ah">Rated battery pack capacity in ampere-hours.</string>
+    <string name="param_app_to_use">App to use</string>
+    <string name="help_app_to_use">Selects the configured input application. Available peripherals depend on the controller hardware and firmware.</string>
+    <string name="param_controller_id">Controller ID</string>
+    <string name="help_controller_id">Identifier for the controller on a CAN bus.</string>
+    <string name="param_timeout_msec">Timeout</string>
+    <string name="help_timeout_msec">Configured interval without input before the controller times out.</string>
+    <string name="param_timeout_brake_current">Timeout brake</string>
+    <string name="help_timeout_brake_current">Brake current configured for an input timeout.</string>
+    <string name="page_adc">ADC Mapping</string>
+    <string name="param_adc_ctrl_type">ADC control</string>
+    <string name="help_adc_ctrl_type">Determines how ADC input maps to current, duty or speed control. Choices use the SmartESC numeric order.</string>
+    <string name="param_adc_voltage_start">ADC1 start</string>
+    <string name="help_adc_voltage_start">Voltage corresponding to the start of the ADC1 throttle range.</string>
+    <string name="param_adc_voltage_end">ADC1 end</string>
+    <string name="help_adc_voltage_end">Voltage corresponding to the end of the ADC1 throttle range.</string>
+    <string name="param_adc_voltage_center">ADC1 center</string>
+    <string name="help_adc_voltage_center">Neutral input voltage for control modes that use the center of ADC1.</string>
+    <string name="param_adc_voltage2_start">ADC2 start</string>
+    <string name="help_adc_voltage2_start">Start of the ADC2 input range. Some control modes use this input for braking.</string>
+    <string name="param_adc_voltage2_end">ADC2 end</string>
+    <string name="help_adc_voltage2_end">End of the ADC2 input range.</string>
+    <string name="page_curve">ADC Curve &amp; Ramps</string>
+    <string name="param_adc_hyst">Deadband</string>
+    <string name="help_adc_hyst">Input deadband expressed as a percentage of the range.</string>
+    <string name="param_adc_throttle_exp">Throttle expo</string>
+    <string name="help_adc_throttle_exp">Throttle curve gain. Zero gives a linear response. Negative gain softens the response near zero.</string>
+    <string name="param_adc_throttle_exp_brake">Brake expo</string>
+    <string name="help_adc_throttle_exp_brake">Curve gain for the brake input. Zero gives a linear response.</string>
+    <string name="param_adc_ramp_time_pos">Ramp up</string>
+    <string name="help_adc_ramp_time_pos">Time for the requested output to rise from zero to full.</string>
+    <string name="param_adc_ramp_time_neg">Ramp down</string>
+    <string name="help_adc_ramp_time_neg">Time for the requested output to fall from full to zero.</string>
+    <string name="param_adc_use_filter">Input filter</string>
+    <string name="help_adc_use_filter">A low-pass filter smooths the ADC signal and adds a small delay.</string>
+    <string name="param_adc_safe_start">Safe start</string>
+    <string name="help_adc_safe_start">Requires a neutral input before starting. SmartESC stores a single on/off flag for this setting.</string>
+    <string name="page_openmi">OpenMi</string>
+    <string name="param_eco_kmh">Eco speed</string>
+    <string name="help_eco_kmh">Speed limit for the Eco riding mode.</string>
+    <string name="param_eco_amp">Eco current</string>
+    <string name="help_eco_amp">Battery current limit for Eco.</string>
+    <string name="param_drive_kmh">Drive speed</string>
+    <string name="help_drive_kmh">Speed limit for the Drive riding mode.</string>
+    <string name="param_drive_amp">Drive current</string>
+    <string name="help_drive_amp">Battery current limit for Drive.</string>
+    <string name="param_sport_kmh">Sport speed</string>
+    <string name="help_sport_kmh">SmartESC uses 1337 to represent unlimited speed in the mode command.</string>
+    <string name="param_sport_amp">Sport current</string>
+    <string name="help_sport_amp">Battery current limit for Sport.</string>
+    <string name="param_kick">Kickstart</string>
+    <string name="help_kick">Minimum rolling speed before the throttle starts driving the wheel.</string>
+    <string name="param_cruise">Cruise control</string>
+    <string name="help_cruise">Selects how cruise control engages on the scooter.</string>
+    <string name="param_delay">Cruise delay</string>
+    <string name="help_delay">Time to hold the throttle before cruise engages in time mode.</string>
+    <string name="param_beep">Cruise beep</string>
+    <string name="help_beep">Enables the dashboard beep when cruise control engages.</string>
+</resources>
