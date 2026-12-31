@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - kotlin-openmi-ride
+    paths-ignore:
+      - 'scripts/smoke_android.py'
+      - '.github/workflows/openmi_ui.yml'
+      - '.github/workflows/build_kotlin_apk.yml'
+      - '**.md'
   workflow_dispatch:
 
 permissions:

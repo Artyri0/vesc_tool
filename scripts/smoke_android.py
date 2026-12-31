@@ -12,7 +12,7 @@ PACKAGE = "com.openmi.ride"
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--serial", required=True)
-    parser.add_argument("--ci-pixel", action="store_true", help="Allow fixed navigation coordinates on the test AVD")
+    parser.add_argument("--ci-pixel", action="store_true", help="Handle Pixel Launcher startup dialogs on the disposable AVD")
     parser.add_argument("--output", type=Path, default=Path("build/screens"))
     args = parser.parse_args()
     if args.ci_pixel and not args.serial.startswith("emulator-"):
@@ -35,19 +35,30 @@ def main():
             return []
         return list(ET.fromstring(data[data.index("<hierarchy"):data.index("</hierarchy>") + 12]).iter("node"))
 
+    def center(node):
+        x, y, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+        return str((x + right) // 2), str((y + bottom) // 2)
+
     def find(label):
-        for _ in range(2 if args.ci_pixel else 5):
+        for _ in range(5):
             nodes = screen()
-            for node in nodes:
+            # A cold CI image can time out in Pixel Launcher while our process is healthy.
+            # Only dismiss that specific system dialog on the disposable emulator.
+            if args.ci_pixel and any(n.get("text") == "Pixel Launcher isn't responding" for n in nodes):
+                close = next((n for n in nodes if n.get("text") == "Close app" and
+                              n.get("package") == "android"), None)
+                if close is not None:
+                    print("Closing unresponsive Pixel Launcher on test AVD", flush=True)
+                    adb("shell", "input", "tap", *center(close))
+                    time.sleep(2)
+                    continue
+            for node in reversed(nodes):
                 if node.get("package") != PACKAGE:
                     continue
-                if any(label == item.strip() for k in ("text", "content-desc") for item in re.split("[,\\n]", node.get(k, ""))):
-                    x, y, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
-                    return str((x + right) // 2), str((y + bottom) // 2)
+                if any(label == item.strip() for k in ("text", "content-desc")
+                       for item in re.split("[,\n]", node.get(k, ""))):
+                    return center(node)
             time.sleep(1)
-        if args.ci_pixel:
-            print("No accessibility match", label, [(n.get("text"), n.get("content-desc"), n.get("bounds")) for n in nodes if n.get("text") or n.get("content-desc")][-12:])
-            return None
         raise RuntimeError(f"Missing UI element: {label}")
 
     def capture(name):
@@ -70,14 +81,9 @@ def main():
         maps_ok = False
         for tab, label in [("Start", "Tools"), ("RT Data", "ODOMETER"), ("Map 3D", "Open CSV"), ("BMS", "PACK"), ("Config", "Current & Duty")]:
             if tab != "Start" or not args.ci_pixel:
-                target = find(tab)
-                if target is None:
-                    # AVD only, 1080 x 2400 at 420 dpi. Five equally sized toolbar slots.
-                    target = ({"RT Data": "388", "Map 3D": "540", "BMS": "692", "Config": "845"}[tab], "2232")
-                adb("shell", "input", "tap", *target)
+                adb("shell", "input", "tap", *find(tab))
                 time.sleep(2)
-            if not args.ci_pixel and tab != "Start":
-                find(label)
+            find(label)
             if tab == "Map 3D":
                 for _ in range(25):
                     if "Base map features rendered" in log("-s", "OpenMiMap"):
