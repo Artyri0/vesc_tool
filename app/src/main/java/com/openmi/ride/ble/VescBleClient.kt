@@ -7,6 +7,7 @@ import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import com.openmi.ride.vesc.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -266,11 +267,13 @@ class VescBleClient(private val context: Context) {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (g !== gatt) return
+            Log.d("VescBle", "onConnectionStateChange status=$status newState=$newState")
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 stopScan()
                 _connectionState.value = BleConnectionState.CONNECTING
                 _statusBanner.value = "Connecting…"
                 startConnectionTimeout(g)
+                g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
                 if (!g.discoverServices()) disconnect("Could not discover BLE services")
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 disconnect()
@@ -280,6 +283,7 @@ class VescBleClient(private val context: Context) {
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             if (g !== gatt) return
+            Log.d("VescBle", "onServicesDiscovered status=$status")
             val svc = g.getService(NUS_SERVICE)
             if (svc?.getCharacteristic(NUS_RX) == null || svc.getCharacteristic(NUS_TX) == null) {
                 disconnect("NUS service not found")
@@ -292,14 +296,15 @@ class VescBleClient(private val context: Context) {
                 val desc = txChar.getDescriptor(CCCD_UUID)
                 if (desc != null) {
                     cccdReady = CompletableDeferred()
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        g.writeDescriptor(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                    val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        g.writeDescriptor(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS
                     } else {
                         @Suppress("DEPRECATION")
                         desc.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                         @Suppress("DEPRECATION")
                         g.writeDescriptor(desc)
                     }
+                    Log.d("VescBle", "writeDescriptor CCCD started=$ok")
                 }
             }
             connectionTimeout?.cancel()
@@ -314,6 +319,7 @@ class VescBleClient(private val context: Context) {
             status: Int
         ) {
             if (g === gatt && descriptor.uuid == CCCD_UUID) {
+                Log.d("VescBle", "onDescriptorWrite CCCD status=$status")
                 cccdReady?.complete(Unit)
             }
         }
@@ -344,22 +350,16 @@ class VescBleClient(private val context: Context) {
     private fun startPolling() {
         pollJob?.cancel()
         pollJob = scope.launch {
-            withTimeoutOrNull(900) { cccdReady?.await() }
-            delay(250)
+            withTimeoutOrNull(400) { cccdReady?.await() }
+            delay(60)
             sendCommand(byteArrayOf(VescCommands.COMM_FW_VERSION.toByte()))
-            delay(250)
-            // Read all controller configs cleanly BEFORE starting 180ms telemetry polling
-            // so nRF51822's small UART/BLE buffer never drops bytes inside 485B MCCONF / 477B APPCONF.
-            fetchMcConf()
-            fetchAppConf()
-            fetchOpenMiModes()
-            if (!_statusBanner.value.startsWith("Waiting for ")) {
-                _statusBanner.value = "Connected"
-            }
+            delay(120)
+            // Kick off background config sync while starting fast RT telemetry right away
+            syncAllConfigs()
             var tick = 0
             while (isActive && _connectionState.value == BleConnectionState.CONNECTED) {
                 if (pollingPaused.get() || _statusBanner.value.startsWith("Waiting for ")) {
-                    delay(120)
+                    delay(80)
                     continue
                 }
                 sendCommand(byteArrayOf(VescCommands.COMM_GET_VALUES.toByte()))
@@ -402,22 +402,37 @@ class VescBleClient(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private suspend fun writeFrame(g: BluetoothGatt, rx: BluetoothGattCharacteristic, framed: ByteArray) {
+        val writeType = if ((rx.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        } else {
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        }
         var offset = 0
         while (offset < framed.size && g === gatt) {
             val end = minOf(offset + 20, framed.size)
             val chunk = framed.copyOfRange(offset, end)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                g.writeCharacteristic(rx, chunk, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
-            } else {
-                @Suppress("DEPRECATION")
-                rx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                @Suppress("DEPRECATION")
-                rx.value = chunk
-                @Suppress("DEPRECATION")
-                g.writeCharacteristic(rx)
+            var sent = false
+            for (attempt in 1..6) {
+                if (g !== gatt) return
+                sent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val rc = g.writeCharacteristic(rx, chunk, writeType)
+                    if (rc != BluetoothStatusCodes.SUCCESS && attempt == 6) {
+                        Log.w("VescBle", "writeCharacteristic failed rc=$rc len=${chunk.size}")
+                    }
+                    rc == BluetoothStatusCodes.SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    rx.writeType = writeType
+                    @Suppress("DEPRECATION")
+                    rx.value = chunk
+                    @Suppress("DEPRECATION")
+                    g.writeCharacteristic(rx)
+                }
+                if (sent) break
+                delay(20)
             }
             offset = end
-            if (offset < framed.size) delay(10)
+            if (offset < framed.size) delay(12)
         }
     }
 
@@ -455,7 +470,7 @@ class VescBleClient(private val context: Context) {
 
     private suspend fun fetchMcConf(): Boolean = fetchSerialized(
         label = "MCCONF",
-        timeoutMs = 2400L,
+        timeoutMs = 1500L,
         retries = 2,
         setWaiter = { pendingMcConf = it },
         send = { sendCommand(byteArrayOf(VescCommands.COMM_GET_MCCONF.toByte())) }
@@ -463,7 +478,7 @@ class VescBleClient(private val context: Context) {
 
     private suspend fun fetchAppConf(): Boolean = fetchSerialized(
         label = "APPCONF",
-        timeoutMs = 2400L,
+        timeoutMs = 1500L,
         retries = 2,
         setWaiter = { pendingAppConf = it },
         send = { sendCommand(byteArrayOf(VescCommands.COMM_GET_APPCONF.toByte())) }
@@ -471,7 +486,7 @@ class VescBleClient(private val context: Context) {
 
     private suspend fun fetchOpenMiModes(): Boolean = fetchSerialized(
         label = "OpenMi",
-        timeoutMs = 1500L,
+        timeoutMs = 1000L,
         retries = 2,
         setWaiter = { pendingModes = it },
         send = { sendTerminalCmd("mode") }
@@ -658,7 +673,9 @@ class VescBleClient(private val context: Context) {
                 }
             }
             VescCommands.COMM_GET_MCCONF -> {
-                McConfCodec.decode(pl)?.let {
+                val decoded = McConfCodec.decode(pl)
+                Log.d("VescBle", "RX COMM_GET_MCCONF len=${pl.size} decoded=${decoded != null} head=${pl.take(6).joinToString(" ") { "%02X".format(it) }}")
+                decoded?.let {
                     _mcConf.value = it
                     pendingMcConf?.complete(true)
                 }
@@ -673,7 +690,9 @@ class VescBleClient(private val context: Context) {
                 if (modes != null) saveOpenMiSettings(modes)
             }
             VescCommands.COMM_GET_APPCONF -> {
-                AppConfCodec.decode(pl)?.let {
+                val decoded = AppConfCodec.decode(pl)
+                Log.d("VescBle", "RX COMM_GET_APPCONF len=${pl.size} decoded=${decoded != null} head=${pl.take(6).joinToString(" ") { "%02X".format(it) }}")
+                decoded?.let {
                     _appConf.value = it
                     pendingAppConf?.complete(true)
                 }
@@ -686,6 +705,7 @@ class VescBleClient(private val context: Context) {
             }
             VescCommands.COMM_PRINT -> {
                 val text = String(pl, 1, pl.size - 1, Charsets.UTF_8).trim()
+                Log.d("VescBle", "RX COMM_PRINT: $text")
                 if (text.isNotEmpty()) {
                     appendTerminal(text)
                     parseOpenMiTerminalReply(text)
