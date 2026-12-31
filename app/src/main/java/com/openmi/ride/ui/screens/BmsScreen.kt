@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openmi.ride.MainViewModel
+import com.openmi.ride.ble.BleConnectionState
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -32,7 +33,10 @@ fun BmsScreen(vm: MainViewModel, clearance: Dp) {
     val cs = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
 
-    val cells = bms.cellsMv.ifEmpty { List(10) { 0 } }
+    val connection by vm.ble.connectionState.collectAsStateWithLifecycle()
+    val available = connection == BleConnectionState.CONNECTED && bms.cellsMv.isNotEmpty()
+    fun reading(value: String) = if (available) value else "—"
+    val cells = if (available) bms.cellsMv else List(10) { 0 }
     val minMv = bms.minCellMv
     val maxMv = bms.maxCellMv
     val spreadMv = bms.spreadMv
@@ -49,11 +53,16 @@ fun BmsScreen(vm: MainViewModel, clearance: Dp) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .padding(bottom = clearance)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp)
-            .padding(top = 8.dp, bottom = clearance),
+            .padding(top = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (!available) {
+            Text(if (connection == BleConnectionState.CONNECTED) "Waiting for BMS data" else "Connect to view cell voltages",
+                style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
+        }
         // 1. Compact Header Summary Strip
         Surface(
             shape = RoundedCornerShape(22.dp),
@@ -67,12 +76,12 @@ fun BmsScreen(vm: MainViewModel, clearance: Dp) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BmsTopBadge("PACK", String.format("%.2f V", bms.vTot), cs.onSurface)
-                BmsTopBadge("SOC", String.format("%.0f%%", bms.socPct), cs.primary)
-                BmsTopBadge("CURRENT", String.format("%.2f A", bms.current), cs.onSurface)
+                BmsTopBadge("PACK", reading(String.format("%.2f V", bms.vTot)), cs.onSurface)
+                BmsTopBadge("SOC", reading(String.format("%.0f%%", bms.socPct)), cs.primary)
+                BmsTopBadge("CURRENT", reading(String.format("%.2f A", bms.current)), cs.onSurface)
                 BmsTopBadge(
                     "SPREAD",
-                    "$spreadMv mV",
+                    reading("$spreadMv mV"),
                     if (spreadMv > 20) cs.error else cs.primary
                 )
             }
@@ -218,20 +227,20 @@ fun BmsScreen(vm: MainViewModel, clearance: Dp) {
                     .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                BmsTableRow("V Tot", String.format("%.2f V", bms.vTot))
-                BmsTableRow("V Charge", String.format("%.2f V", bms.vCharge))
-                BmsTableRow("I In", String.format("%.2f A", bms.current))
-                BmsTableRow("Ah Cnt", String.format("%.3f Ah", bms.ahCnt))
-                BmsTableRow("Wh Cnt", String.format("%.2f Wh", bms.whCnt))
-                BmsTableRow("Power", String.format("%.2f W", bms.powerW))
-                BmsTableRow("Temp 1", String.format("%.1f °C", bms.temp1C))
-                BmsTableRow("Temp 2", String.format("%.1f °C", bms.temp2C))
-                BmsTableRow("Temp Max", String.format("%.1f °C", bms.tempMaxCellC))
-                BmsTableRow("Humidity", String.format("%.1f %%", bms.humidityPct))
-                BmsTableRow("SoC", String.format("%.1f %%", bms.socPct))
-                BmsTableRow("SoH", String.format("%.1f %%", bms.sohPct))
-                BmsTableRow("Min / Max", String.format("%.3f / %.3f V", minMv / 1000f, maxMv / 1000f))
-                BmsTableRow("Spread", "$spreadMv mV")
+                BmsTableRow("V Tot", reading(String.format("%.2f V", bms.vTot)))
+                BmsTableRow("V Charge", reading(String.format("%.2f V", bms.vCharge)))
+                BmsTableRow("I In", reading(String.format("%.2f A", bms.current)))
+                BmsTableRow("Ah Cnt", reading(String.format("%.3f Ah", bms.ahCnt)))
+                BmsTableRow("Wh Cnt", reading(String.format("%.2f Wh", bms.whCnt)))
+                BmsTableRow("Power", reading(String.format("%.2f W", bms.powerW)))
+                BmsTableRow("Temp 1", reading(String.format("%.1f °C", bms.temp1C)))
+                BmsTableRow("Temp 2", reading(String.format("%.1f °C", bms.temp2C)))
+                BmsTableRow("Temp Max", reading(String.format("%.1f °C", bms.tempMaxCellC)))
+                BmsTableRow("Humidity", reading(String.format("%.1f %%", bms.humidityPct)))
+                BmsTableRow("SoC", reading(String.format("%.1f %%", bms.socPct)))
+                BmsTableRow("SoH", reading(String.format("%.1f %%", bms.sohPct)))
+                BmsTableRow("Min / Max", reading(String.format("%.3f / %.3f V", minMv / 1000f, maxMv / 1000f)))
+                BmsTableRow("Spread", reading("$spreadMv mV"))
             }
         }
     }

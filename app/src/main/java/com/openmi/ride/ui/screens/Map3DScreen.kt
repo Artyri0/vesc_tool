@@ -37,7 +37,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openmi.ride.MainViewModel
 import com.openmi.ride.location.HeatMetric
 import com.openmi.ride.location.RidePoint
-import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -81,7 +80,13 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
 
     var followGps by remember { mutableStateOf(true) }
     var mapLibre by remember { mutableStateOf<MapLibreMap?>(null) }
-    var mapView by remember { mutableStateOf<MapView?>(null) }
+    // The effect must own the exact instance used as its key. Publishing the view
+    // through mutable state in AndroidView.factory can dispose it on the next frame.
+    var surfaceAttempt by remember { mutableIntStateOf(0) }
+    val mapView = remember(context, lifecycleOwner, surfaceAttempt) {
+        val options = MapLibreMapOptions.createFromAttributes(context).textureMode(true)
+        MapView(context, options).apply { onCreate(null) }
+    }
     var loadedStyle by remember { mutableStateOf<Style?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -103,47 +108,73 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
         vm.tracker.startGps()
     }
 
+    val initialGps by rememberUpdatedState(gps)
+    val initialTilt by rememberUpdatedState(tilt3D)
     DisposableEffect(lifecycleOwner, mapView) {
-        val mv = mapView
-        if (mv == null) {
-            onDispose { }
-        } else {
-            var started = false
-            var resumed = false
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                mv.onStart()
-                started = true
-            }
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                mv.onResume()
-                resumed = true
-            }
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_START -> if (!started) {
-                        mv.onStart(); started = true
-                    }
-                    Lifecycle.Event.ON_RESUME -> if (!resumed) {
-                        mv.onResume(); resumed = true
-                    }
-                    Lifecycle.Event.ON_PAUSE -> if (resumed) {
-                        mv.onPause(); resumed = false
-                    }
-                    Lifecycle.Event.ON_STOP -> if (started) {
-                        mv.onStop(); started = false
-                    }
-                    else -> {}
+        val lifecycle = lifecycleOwner.lifecycle
+        var alive = true
+        var started = false
+        var resumed = false
+        // Lifecycle synchronizes new observers to the current state on registration.
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    mapView.onStart()
+                    started = true
                 }
+                Lifecycle.Event.ON_RESUME -> {
+                    mapView.onResume()
+                    resumed = true
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    mapView.onPause()
+                    resumed = false
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    mapView.onStop()
+                    started = false
+                }
+                else -> Unit
             }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose {
-                lifecycleOwner.lifecycle.removeObserver(observer)
-                loadedStyle = null
-                mapLibre = null
-                if (resumed) mv.onPause()
-                if (started) mv.onStop()
-                mv.onDestroy()
-            }
+        }
+        lifecycle.addObserver(observer)
+        mapView.getMapAsync { map ->
+            if (!alive) return@getMapAsync
+            Log.d(MAP_TAG, "Map surface ready")
+            map.uiSettings.isRotateGesturesEnabled = true
+            map.uiSettings.isTiltGesturesEnabled = true
+            map.uiSettings.isCompassEnabled = false
+            map.cameraPosition = CameraPosition.Builder()
+                .target(LatLng(initialGps.lat, initialGps.lon))
+                .zoom(16.0)
+                .tilt(if (initialTilt) 45.0 else 0.0)
+                .build()
+            map.addOnMoveListener(object : MapLibreMap.OnMoveListener {
+                override fun onMoveBegin(detector: org.maplibre.android.gestures.MoveGestureDetector) {
+                    followGps = false
+                }
+                override fun onMove(detector: org.maplibre.android.gestures.MoveGestureDetector) {}
+                override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) {}
+            })
+            mapLibre = map
+        }
+        onDispose {
+            alive = false
+            lifecycle.removeObserver(observer)
+            loadedStyle = null
+            mapLibre = null
+            if (resumed) mapView.onPause()
+            if (started) mapView.onStop()
+            mapView.onDestroy()
+        }
+    }
+
+    LaunchedEffect(mapView, mapLibre) {
+        if (mapLibre == null) {
+            loadError = null
+            waiting = true
+            delay(10000)
+            if (mapLibre == null) loadError = "Map renderer unavailable"
         }
     }
 
@@ -151,7 +182,7 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
     // are absolute HTTPS URLs, so they do not require a base asset URI.
     LaunchedEffect(mapLibre, mapView, darkMap, retry) {
         val map = mapLibre ?: return@LaunchedEffect
-        val view = mapView ?: return@LaunchedEffect
+        val view = mapView
         loadedStyle = null
         loadError = null
         waiting = true
@@ -256,35 +287,9 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
     val cs = MaterialTheme.colorScheme
 
     Box(modifier = Modifier.fillMaxSize()) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                MapLibre.getInstance(ctx)
-                val opts = MapLibreMapOptions.createFromAttributes(ctx).textureMode(true)
-                MapView(ctx, opts).apply {
-                    onCreate(null)
-                    getMapAsync { map ->
-                        map.uiSettings.isRotateGesturesEnabled = true
-                        map.uiSettings.isTiltGesturesEnabled = true
-                        map.uiSettings.isCompassEnabled = false
-                        map.cameraPosition = CameraPosition.Builder()
-                            .target(LatLng(gps.lat, gps.lon))
-                            .zoom(16.0)
-                            .tilt(if (tilt3D) 45.0 else 0.0)
-                            .build()
-                        map.addOnMoveListener(object : MapLibreMap.OnMoveListener {
-                            override fun onMoveBegin(detector: org.maplibre.android.gestures.MoveGestureDetector) {
-                                followGps = false
-                            }
-                            override fun onMove(detector: org.maplibre.android.gestures.MoveGestureDetector) {}
-                            override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) {}
-                        })
-                        mapLibre = map
-                    }
-                    mapView = this
-                }
-            }
-        )
+        key(mapView) {
+            AndroidView(modifier = Modifier.fillMaxSize(), factory = { mapView })
+        }
 
         // Top overlay: metric chips + live satellite GPS speed card
         Column(
@@ -393,7 +398,7 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Text(loadError.orEmpty(), style = MaterialTheme.typography.titleMedium)
                     Row {
-                        TextButton(onClick = { retry++ }) { Text("Retry") }
+                        TextButton(onClick = { if (mapLibre == null) surfaceAttempt++ else retry++ }) { Text("Retry") }
                         TextButton(onClick = { vm.toggleDarkMap() }) {
                             Text(if (darkMap) "Try Liberty" else "Try dark")
                         }

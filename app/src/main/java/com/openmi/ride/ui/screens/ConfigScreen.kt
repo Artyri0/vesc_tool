@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -202,10 +203,10 @@ fun ConfigScreen(vm: MainViewModel, clearance: Dp) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(bottom = clearance)
                     .imePadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = clearance),
+                    .padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (active) {
@@ -1274,7 +1275,7 @@ private fun CategoryDropdown(
             label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             modifier = Modifier
-                .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = true)
                 .fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
             singleLine = true
@@ -1446,7 +1447,7 @@ private fun VescEnumParamCard(
                     readOnly = true,
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
                     modifier = Modifier
-                        .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = true)
                         .fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     singleLine = true
@@ -1506,7 +1507,7 @@ private fun VescBoolParamCard(
             ) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
                 IconButton(onClick = onHelp, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Rounded.HelpOutline, contentDescription = "Help", modifier = Modifier.size(16.dp), tint = cs.onSurfaceVariant)
+                    Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = "Help", modifier = Modifier.size(16.dp), tint = cs.onSurfaceVariant)
                 }
             }
             Switch(checked = checked, onCheckedChange = onChange)

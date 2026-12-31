@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.BluetoothSearching
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -61,9 +62,10 @@ fun DashboardScreen(vm: MainViewModel, clearance: Dp) {
         val wide = maxWidth >= 680.dp
         Column(
             Modifier.align(Alignment.TopCenter).widthIn(max = 1000.dp).fillMaxWidth()
+                .padding(bottom = clearance)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = clearance),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             ConnectionBar(vm, state, sample?.faultCode)
             if (wide) {
@@ -132,7 +134,7 @@ private fun ConnectionBar(vm: MainViewModel, state: BleConnectionState, fault: I
             colors = if (connected) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors()
         ) {
             if (busy) LoadingIndicator(Modifier.size(20.dp)) else Icon(
-                if (connected) Icons.Rounded.BluetoothConnected else Icons.Outlined.BluetoothSearching,
+                if (connected) Icons.Rounded.BluetoothConnected else Icons.AutoMirrored.Outlined.BluetoothSearching,
                 contentDescription = null, modifier = Modifier.size(20.dp)
             )
             Spacer(Modifier.width(6.dp))
@@ -230,11 +232,14 @@ private fun Speedometer(vm: MainViewModel, speed: Float?) {
     val dash by vm.ble.dash.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
+    val gpsSpeed = gps.gpsSpeedKmh.takeIf { gps.hasFix }
+    val showingGps = speed == null && gpsSpeed != null
+    val primarySpeed = speed ?: gpsSpeed
     val progress = animateFloatAsState(
-        SpeedScale.fraction(speed ?: 0f), motion.fastSpatialSpec(), label = "speedArc"
+        SpeedScale.fraction(primarySpeed ?: 0f), motion.fastSpatialSpec(), label = "speedArc"
     )
     val mode = when {
-        speed == null -> "ESC"
+        speed == null -> "Speed"
         dash.mode == 1 -> "Eco"
         dash.mode == 2 -> "Drive"
         else -> "Sport"
@@ -292,7 +297,7 @@ private fun Speedometer(vm: MainViewModel, speed: Float?) {
             val diameter = maxWidth.value
             val density = LocalDensity.current
             fun dialSp(ratio: Float) = with(density) { (diameter * ratio).dp.toSp() }
-            val digits = speed.display(if (speed != null && speed >= 99.95f) "%.0f" else "%.1f")
+            val digits = primarySpeed.display(if (primarySpeed != null && primarySpeed >= 99.95f) "%.0f" else "%.1f")
             val digitSize = dialSp(if (digits.length > 4) 0.154f else 0.214f)
             Text(
                 text = mode.uppercase(), modifier = Modifier.offset(y = maxWidth * -0.105f),
@@ -307,7 +312,7 @@ private fun Speedometer(vm: MainViewModel, speed: Float?) {
                 letterSpacing = dialSp(-0.008f), maxLines = 1, color = cs.onSurface
             )
             Text(
-                "ESC · km/h", modifier = Modifier.offset(y = maxWidth * 0.206f),
+                if (showingGps) "GPS · km/h" else "ESC · km/h", modifier = Modifier.offset(y = maxWidth * 0.206f),
                 style = MaterialTheme.typography.titleMedium,
                 fontSize = dialSp(0.045f), lineHeight = dialSp(0.054f), color = cs.onSurfaceVariant
             )
@@ -315,8 +320,8 @@ private fun Speedometer(vm: MainViewModel, speed: Float?) {
                 modifier = Modifier.align(Alignment.BottomCenter).semantics(mergeDescendants = true) {},
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
-                Text("GPS  ${gps.gpsSpeedKmh.takeIf { gps.hasFix }.display()} km/h",
+                Icon(if (showingGps) Icons.Rounded.Speed else Icons.Rounded.MyLocation, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
+                Text(if (showingGps) "ESC  — km/h" else "GPS  ${gpsSpeed.display()} km/h",
                     style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
             }
         }
@@ -366,7 +371,7 @@ private fun Telemetry(vm: MainViewModel, sample: VescValues?) {
     val current = sample?.currentMotor
     val power = sample?.powerW
     val duty = sample?.dutyNow?.times(100f)
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Metric("Current · A", current.display(), level = signedLevel(current ?: 0f, 60f))
             Metric("Power · W", power.display("%.0f"), cs.primary, level = signedLevel(power ?: 0f, 1500f))

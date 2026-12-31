@@ -68,7 +68,7 @@ def main():
 
     try:
         maps_ok = False
-        for tab, label in [("Ride", "ESC · km/h"), ("Map 3D", "Open CSV"), ("BMS", "PACK"), ("Config", "Motor Cfg")]:
+        for tab, label in [("Ride", "OpenMi Ride"), ("Map 3D", "Open CSV"), ("BMS", "PACK"), ("Config", "Motor Cfg")]:
             if tab != "Ride" or not args.ci_pixel:
                 target = find(tab)
                 if target is None:
@@ -76,7 +76,7 @@ def main():
                     target = ({"Map 3D": "520", "BMS": "670", "Config": "795"}[tab], "2190")
                 adb("shell", "input", "tap", *target)
                 time.sleep(2)
-            if not args.ci_pixel:
+            if not args.ci_pixel and tab != "Ride":
                 find(label)
             if tab == "Map 3D":
                 for _ in range(25):
@@ -95,7 +95,7 @@ def main():
                 capture(tab + "-bottom")
         if args.ci_pixel:
             print(adb("shell", "dumpsys", "window", "displays").split("mCurrentFocus=")[-1][:100])
-            print(log("-s", "Mbgl", "MapLibre", "AndroidRuntime")[-1600:])
+            print("\n".join(line for line in log().splitlines() if any(tag in line.lower() for tag in ("mbgl", "maplibre", "egl", "openmimap", "androidruntime")) and "http" not in line)[-3200:])
         if not maps_ok:
             raise RuntimeError("No base map render confirmation")
     finally:
