@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class BleDeviceItem(
     val name: String,
@@ -49,6 +50,14 @@ class VescBleClient(private val context: Context) {
     private var pollJob: Job? = null
     private var scanTimeout: Job? = null
     private val writeMutex = Mutex()
+    private val configMutex = Mutex()
+    private val pollingPaused = AtomicBoolean(false)
+    @Volatile private var cccdReady: CompletableDeferred<Unit>? = null
+    @Volatile private var pendingMcConf: CompletableDeferred<Boolean>? = null
+    @Volatile private var pendingAppConf: CompletableDeferred<Boolean>? = null
+    @Volatile private var pendingMcDefault: CompletableDeferred<Boolean>? = null
+    @Volatile private var pendingAppDefault: CompletableDeferred<Boolean>? = null
+    @Volatile private var pendingModes: CompletableDeferred<Boolean>? = null
     private var writeTimeout: Job? = null
     private var profileModes: OpenMiSettings? = null
     private var expectedModes: OpenMiSettings? = null
@@ -213,6 +222,14 @@ class VescBleClient(private val context: Context) {
         rxChar = null
         pollJob?.cancel()
         pollJob = null
+        pollingPaused.set(false)
+        cccdReady?.cancel()
+        cccdReady = null
+        pendingMcConf?.complete(false); pendingMcConf = null
+        pendingAppConf?.complete(false); pendingAppConf = null
+        pendingMcDefault?.complete(false); pendingMcDefault = null
+        pendingAppDefault?.complete(false); pendingAppDefault = null
+        pendingModes?.complete(false); pendingModes = null
         _connectionState.value = BleConnectionState.DISCONNECTED
         _connectedName.value = ""
         _statusBanner.value = reason
@@ -274,6 +291,7 @@ class VescBleClient(private val context: Context) {
                 g.setCharacteristicNotification(txChar, true)
                 val desc = txChar.getDescriptor(CCCD_UUID)
                 if (desc != null) {
+                    cccdReady = CompletableDeferred()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         g.writeDescriptor(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
                     } else {
@@ -288,6 +306,16 @@ class VescBleClient(private val context: Context) {
             _connectionState.value = BleConnectionState.CONNECTED
             _statusBanner.value = "Connected"
             startPolling()
+        }
+
+        override fun onDescriptorWrite(
+            g: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int
+        ) {
+            if (g === gatt && descriptor.uuid == CCCD_UUID) {
+                cccdReady?.complete(Unit)
+            }
         }
 
         override fun onCharacteristicChanged(
@@ -316,26 +344,34 @@ class VescBleClient(private val context: Context) {
     private fun startPolling() {
         pollJob?.cancel()
         pollJob = scope.launch {
-            delay(400)
-            sendCommand(byteArrayOf(VescCommands.COMM_FW_VERSION.toByte()))
-            delay(200)
-            sendTerminalCmd("mode")
+            withTimeoutOrNull(900) { cccdReady?.await() }
             delay(250)
-            requestMcConf()
-            delay(350)
-            requestAppConf()
+            sendCommand(byteArrayOf(VescCommands.COMM_FW_VERSION.toByte()))
+            delay(250)
+            // Read all controller configs cleanly BEFORE starting 180ms telemetry polling
+            // so nRF51822's small UART/BLE buffer never drops bytes inside 485B MCCONF / 477B APPCONF.
+            fetchMcConf()
+            fetchAppConf()
+            fetchOpenMiModes()
+            if (!_statusBanner.value.startsWith("Waiting for ")) {
+                _statusBanner.value = "Connected"
+            }
             var tick = 0
             while (isActive && _connectionState.value == BleConnectionState.CONNECTED) {
+                if (pollingPaused.get() || _statusBanner.value.startsWith("Waiting for ")) {
+                    delay(120)
+                    continue
+                }
                 sendCommand(byteArrayOf(VescCommands.COMM_GET_VALUES.toByte()))
-                if (tick % 5 == 0) {
+                if (tick % 5 == 0 && !pollingPaused.get()) {
                     delay(45)
                     sendCommand(byteArrayOf(VescCommands.COMM_BMS_GET_VALUES.toByte()))
                 }
-                if (tick % 5 == 2) {
+                if (tick % 5 == 2 && !pollingPaused.get()) {
                     delay(45)
                     sendCommand(byteArrayOf(VescCommands.COMM_GET_VALUES_SETUP.toByte()))
                 }
-                if (tick % 3 == 1) {
+                if (tick % 3 == 1 && !pollingPaused.get()) {
                     delay(45)
                     sendCommand(byteArrayOf(VescCommands.CAMILO_TO_DASH.toByte()))
                 }
@@ -385,8 +421,89 @@ class VescBleClient(private val context: Context) {
         }
     }
 
+    private suspend fun fetchSerialized(
+        label: String,
+        timeoutMs: Long,
+        retries: Int,
+        setWaiter: (CompletableDeferred<Boolean>?) -> Unit,
+        send: () -> Unit
+    ): Boolean = configMutex.withLock {
+        if (_connectionState.value != BleConnectionState.CONNECTED) return@withLock false
+        pollingPaused.set(true)
+        try {
+            // Let any in-flight telemetry frame drain out of nRF51822 before requesting large configs.
+            delay(160)
+            for (attempt in 1..retries) {
+                if (_connectionState.value != BleConnectionState.CONNECTED) return@withLock false
+                if (!_statusBanner.value.startsWith("Waiting for ")) {
+                    _statusBanner.value = "Reading $label…"
+                }
+                val waiter = CompletableDeferred<Boolean>()
+                setWaiter(waiter)
+                send()
+                val ok = withTimeoutOrNull(timeoutMs) { waiter.await() } == true
+                setWaiter(null)
+                if (ok) return@withLock true
+                delay(250)
+            }
+            false
+        } finally {
+            setWaiter(null)
+            pollingPaused.set(false)
+        }
+    }
+
+    private suspend fun fetchMcConf(): Boolean = fetchSerialized(
+        label = "MCCONF",
+        timeoutMs = 2400L,
+        retries = 2,
+        setWaiter = { pendingMcConf = it },
+        send = { sendCommand(byteArrayOf(VescCommands.COMM_GET_MCCONF.toByte())) }
+    )
+
+    private suspend fun fetchAppConf(): Boolean = fetchSerialized(
+        label = "APPCONF",
+        timeoutMs = 2400L,
+        retries = 2,
+        setWaiter = { pendingAppConf = it },
+        send = { sendCommand(byteArrayOf(VescCommands.COMM_GET_APPCONF.toByte())) }
+    )
+
+    private suspend fun fetchOpenMiModes(): Boolean = fetchSerialized(
+        label = "OpenMi",
+        timeoutMs = 1500L,
+        retries = 2,
+        setWaiter = { pendingModes = it },
+        send = { sendTerminalCmd("mode") }
+    )
+
+    fun syncAllConfigs() {
+        scope.launch {
+            val mcOk = fetchMcConf()
+            val appOk = fetchAppConf()
+            val modeOk = fetchOpenMiModes()
+            if (_connectionState.value == BleConnectionState.CONNECTED && !_statusBanner.value.startsWith("Waiting for ")) {
+                _statusBanner.value = if (mcOk && appOk && modeOk) "Connected" else "Connected (partial cfg)"
+            }
+        }
+    }
+
     fun requestMcConf() {
-        sendCommand(byteArrayOf(VescCommands.COMM_GET_MCCONF.toByte()))
+        scope.launch {
+            fetchMcConf()
+            if (_connectionState.value == BleConnectionState.CONNECTED && !_statusBanner.value.startsWith("Waiting for ")) {
+                _statusBanner.value = "Connected"
+            }
+        }
+    }
+
+    fun requestOpenMiModes() {
+        scope.launch {
+            fetchOpenMiModes()
+            if (_connectionState.value == BleConnectionState.CONNECTED && !_statusBanner.value.startsWith("Waiting for ")) {
+                _statusBanner.value = "Connected"
+            }
+        }
     }
 
     private fun awaitWrite(kind: String) {
@@ -421,12 +538,28 @@ class VescBleClient(private val context: Context) {
     }
 
     fun requestDefaults(motor: Boolean) {
-        val cmd = if (motor) VescCommands.COMM_GET_MCCONF_DEFAULT else VescCommands.COMM_GET_APPCONF_DEFAULT
-        sendCommand(byteArrayOf(cmd.toByte()))
+        scope.launch {
+            val cmd = if (motor) VescCommands.COMM_GET_MCCONF_DEFAULT else VescCommands.COMM_GET_APPCONF_DEFAULT
+            fetchSerialized(
+                label = if (motor) "MC defaults" else "APP defaults",
+                timeoutMs = 2400L,
+                retries = 2,
+                setWaiter = { if (motor) pendingMcDefault = it else pendingAppDefault = it },
+                send = { sendCommand(byteArrayOf(cmd.toByte())) }
+            )
+            if (_connectionState.value == BleConnectionState.CONNECTED && !_statusBanner.value.startsWith("Waiting for ")) {
+                _statusBanner.value = "Connected"
+            }
+        }
     }
 
     fun requestAppConf() {
-        sendCommand(byteArrayOf(VescCommands.COMM_GET_APPCONF.toByte()))
+        scope.launch {
+            fetchAppConf()
+            if (_connectionState.value == BleConnectionState.CONNECTED && !_statusBanner.value.startsWith("Waiting for ")) {
+                _statusBanner.value = "Connected"
+            }
+        }
     }
 
     @Synchronized
@@ -493,10 +626,16 @@ class VescBleClient(private val context: Context) {
             }
             VescCommands.COMM_GET_VALUES_SETUP -> VescProtocol.parseSetup(pl)?.let { _setup.value = it }
             VescCommands.COMM_GET_MCCONF_DEFAULT -> {
-                McConfCodec.decode(pl.copyOfRange(1, pl.size))?.let { _mcDefaults.value = it }
+                McConfCodec.decode(pl.copyOfRange(1, pl.size))?.let {
+                    _mcDefaults.value = it
+                    pendingMcDefault?.complete(true)
+                }
             }
             VescCommands.COMM_GET_APPCONF_DEFAULT -> {
-                AppConfCodec.decode(pl.copyOfRange(1, pl.size))?.let { _appDefaults.value = it }
+                AppConfCodec.decode(pl.copyOfRange(1, pl.size))?.let {
+                    _appDefaults.value = it
+                    pendingAppDefault?.complete(true)
+                }
             }
             VescCommands.COMM_BMS_GET_VALUES -> {
                 VescProtocol.parseBmsValues(pl)?.let { _bms.value = it }
@@ -519,7 +658,10 @@ class VescBleClient(private val context: Context) {
                 }
             }
             VescCommands.COMM_GET_MCCONF -> {
-                McConfCodec.decode(pl)?.let { _mcConf.value = it }
+                McConfCodec.decode(pl)?.let {
+                    _mcConf.value = it
+                    pendingMcConf?.complete(true)
+                }
             }
             VescCommands.COMM_SET_MCCONF -> {
                 if (_statusBanner.value != "Waiting for MCCONF ACK") return
@@ -531,7 +673,10 @@ class VescBleClient(private val context: Context) {
                 if (modes != null) saveOpenMiSettings(modes)
             }
             VescCommands.COMM_GET_APPCONF -> {
-                AppConfCodec.decode(pl)?.let { _appConf.value = it }
+                AppConfCodec.decode(pl)?.let {
+                    _appConf.value = it
+                    pendingAppConf?.complete(true)
+                }
             }
             VescCommands.COMM_SET_APPCONF -> {
                 if (_statusBanner.value != "Waiting for APPCONF ACK") return
@@ -550,10 +695,10 @@ class VescBleClient(private val context: Context) {
     }
 
     private fun parseOpenMiTerminalReply(text: String) {
-        if (!text.startsWith("Modes:")) return
-        val received = OpenMiModes.parse(text)
-        _modesRead.value = received != null
-        if (received != null) _openMi.value = received
+        val received = OpenMiModes.parse(text) ?: return
+        _modesRead.value = true
+        _openMi.value = received
+        pendingModes?.complete(true)
         val expected = expectedModes ?: return
         writeTimeout?.cancel()
         expectedModes = null

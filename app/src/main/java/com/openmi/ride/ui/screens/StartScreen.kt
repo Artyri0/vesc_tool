@@ -302,9 +302,7 @@ internal fun StartScreen(
                         if (recording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
                         active = recording) { vm.record() }
                     Tool(R.string.sync, Icons.Rounded.Sync, enabled = connected) {
-                        ble.requestMcConf()
-                        ble.requestAppConf()
-                        ble.sendTerminalCmd("mode")
+                        ble.syncAllConfigs()
                         vm.showToast(context.getString(R.string.syncing))
                     }
                 }

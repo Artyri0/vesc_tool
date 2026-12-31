@@ -37,3 +37,9 @@
 - [ ] Переделать **BMS** экран в стиле Android M3 Expressive по образцу VESC Tool: вертикальная сетка `3.0 / 3.2 / 3.4 / 3.6 / 3.8 / 4.0 / 4.2 V`, 10 банок `C1..C10` с точными `3.463 V` справа, и полная таблица внизу (`V Tot`, `V Charge`, `I In`, `Ah Cnt`, `Wh Cnt`, `Power`, `Temp1`, `Temp2`, `Temp Max`, `SoC`, `SoH`, `Spread mV`)
 - [ ] Переделать **Motor Cfg** и **App Cfg** без халтуры: выбор категорий (Dropdown, как в VESC Tool), точные поля ввода `-/+` + ввод числа с клавиатуры + кнопки `Current / Default / Help`, enum-выпадашки (`Motor Type`, `Sensor Mode`, `APP to Use`, `ADC Ctrl Type`), полная таблица Холлов `[0..7]` с редактированием
 - [ ] Собрать APK, установить на Pixel 7 через `adb install -r`, открыть КАЖДУЮ вкладку (включая Map 3D!) и проверить живыми скриншотами через `adb screencap` + отсутствие крашей в `logcat`
+
+## Починка выгрузки текущих конфигов (MCCONF / APPCONF / OpenMi) на эталонном UI (`172db58`, 2026-12-31)
+- [x] Проверить ветку `kotlin-openmi-ride` (`172db58`) и найти причину отсутствия выгрузки конфигов: 180 мс polling в `VescBleClient.kt` не ставится на паузу при чтении 485B `MCCONF` / 477B `APPCONF` и не ждёт `onDescriptorWrite`, из-за чего nRF51822 теряет пакеты и конфиги остаются в `Preview`
+- [ ] Сделать в `VescBleClient.kt` ожидание `onDescriptorWrite`, паузу polling на время чтения конфигов, строго последовательный `syncAllConfigs()` с ожиданием ответа (`CompletableDeferred`) и авто-ретраем, и `reply.find(text)` в `OpenMiModes.kt`
+- [ ] Подключить `ble.syncAllConfigs()` в `StartScreen.kt` (кнопка `Sync Cfg`) и авто-дочитывание при открытии `Motor Cfg` / `App Cfg` / `OpenMi` в `ConfigScreen.kt`
+- [ ] Прогнать юнит-тесты + сборку APK в GitHub Actions, установить на Pixel 7 по ADB и проверить отсутствие крашей

@@ -82,18 +82,20 @@ internal fun <T : Any> ParameterEditor(
             Text(stringResource(R.string.write_cfg))
         }
     }
-    val notice = when {
-        invalid -> R.string.pending_fields
-        !limitsOk -> R.string.incorrect_limits
-        current == null -> R.string.preview
-        pending -> R.string.config_pending
-        status.startsWith("Write unconfirmed") -> R.string.config_unconfirmed
-        status.endsWith("ACK OK") -> R.string.config_written
-        section == ConfigSection.OPENMI -> R.string.openmi_note
+    val reading = status.startsWith("Reading ")
+    val noticeText = when {
+        reading -> status
+        invalid -> stringResource(R.string.pending_fields)
+        !limitsOk -> stringResource(R.string.incorrect_limits)
+        current == null -> stringResource(R.string.preview)
+        pending -> stringResource(R.string.config_pending)
+        status.startsWith("Write unconfirmed") -> stringResource(R.string.config_unconfirmed)
+        status.endsWith("ACK OK") -> stringResource(R.string.config_written)
+        section == ConfigSection.OPENMI -> stringResource(R.string.openmi_note)
         else -> null
     }
-    if (notice != null) {
-        Text(stringResource(notice), style = MaterialTheme.typography.bodySmall,
+    if (noticeText != null) {
+        Text(noticeText, style = MaterialTheme.typography.bodySmall,
             color = if (invalid || !limitsOk) cs.error else cs.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
     }

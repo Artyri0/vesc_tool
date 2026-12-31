@@ -149,6 +149,9 @@ internal fun ConfigScreen(
                         ConfigSection.MOTOR -> {
                             val mc by vm.ble.mcConf.collectAsStateWithLifecycle()
                             val defaults by vm.ble.mcDefaults.collectAsStateWithLifecycle()
+                            LaunchedEffect(connected, mc) {
+                                if (connected && mc == null) vm.ble.requestMcConf()
+                            }
                             ParameterEditor(active, motorPages, 1, mc, remember { defaultMcConfPreview() },
                                 defaults, connected, status, vm.ble::requestMcConf,
                                 { vm.ble.requestDefaults(motor = true) }, vm.ble::writeMcConf) {
@@ -159,6 +162,9 @@ internal fun ConfigScreen(
                         ConfigSection.APP -> {
                             val app by vm.ble.appConf.collectAsStateWithLifecycle()
                             val defaults by vm.ble.appDefaults.collectAsStateWithLifecycle()
+                            LaunchedEffect(connected, app) {
+                                if (connected && app == null) vm.ble.requestAppConf()
+                            }
                             ParameterEditor(active, appPages, 1, app, remember { defaultAppConfPreview() },
                                 defaults, connected, status, vm.ble::requestAppConf,
                                 { vm.ble.requestDefaults(motor = false) }, vm.ble::writeAppConf) {
@@ -169,8 +175,11 @@ internal fun ConfigScreen(
                             val modes by vm.ble.openMi.collectAsStateWithLifecycle()
                             val ready by vm.ble.modesRead.collectAsStateWithLifecycle()
                             val defaults = remember { OpenMiSettings() }
+                            LaunchedEffect(connected, ready) {
+                                if (connected && !ready) vm.ble.requestOpenMiModes()
+                            }
                             ParameterEditor(active, openmiPages, 0, modes.takeIf { ready }, defaults,
-                                defaults, connected, status, { vm.ble.sendTerminalCmd("mode") }, {},
+                                defaults, connected, status, vm.ble::requestOpenMiModes, {},
                                 vm.ble::saveOpenMiSettings)
                         }
                         ConfigSection.PROFILES -> ProfilesSection(vm)

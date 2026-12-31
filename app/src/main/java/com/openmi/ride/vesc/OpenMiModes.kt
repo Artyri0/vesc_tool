@@ -8,7 +8,7 @@ internal object OpenMiModes {
     )
 
     fun parse(text: String): OpenMiSettings? {
-        val match = reply.matchEntire(text.trim()) ?: return null
+        val match = reply.find(text) ?: return null
         val n = match.groupValues.drop(1).map { it.toIntOrNull() ?: return null }
         return OpenMiSettings(
             ecoKmh = n[0], ecoAmp = n[1], driveKmh = n[2], driveAmp = n[3],
