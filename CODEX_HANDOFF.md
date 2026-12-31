@@ -2,7 +2,7 @@
 Local checkout: /home/artyr/.gemini/antigravity/scratch/openmi-android
 Branch: kotlin-openmi-ride. Read HANDOFF_CONTEXT.md, TASK.md and .agent/skills/ first. Inspect git status/diff before editing; preserve local changes.
 ## Current status (2026-12-31)
-VESC Tool MI 2.0.0 replaces the four-tab baseline. Start shows BLE devices with a preferred-device star, optional automatic reconnect, tools, appearance and Ride logs. The five icon buttons move to the left edge in landscape. RT Data uses the signed VESC geometry and shares the app surface color. In landscape BMS and OpenMi use two columns. Firmware shows the package header and terminal only. An XESC or XDAS header by itself does not establish firmware compatibility.
+VESC Tool MI 2.0.1 replaces the four-tab baseline. Start shows BLE devices with a preferred-device star, optional automatic reconnect, tools, appearance and Ride logs. The five icon buttons move to the left edge in landscape. RT Data uses the signed VESC geometry and shares the app surface color. In landscape BMS and OpenMi use two columns. Firmware shows the package header and terminal only. An XESC or XDAS header by itself does not establish firmware compatibility.
 
 The foreground service shares one BLE session with the activity. Automatic reconnect waits for the preferred device. Recording starts separately from Ride logs or the Android Quick Settings tile. The tile uses a transient activity to initiate location access. Ride folders hold route.csv and telemetry.csv and can be exported together. The battery optimization request is optional. Never grant permissions on the user's behalf.
 
@@ -11,7 +11,7 @@ The SmartESC setup request is 47, as defined in VescDatatypes.h. The full reply 
 Local verification covered 22 JVM tests, Android 15 emulator views in both orientations, MapLibre rendering, and the recording tile with the screen off and injected GPS fixes. The connected Pixel 7 has a different signing key for the original package. Keep its data intact. Local side-by-side tests use a release applicationIdSuffix of .verify through an untracked Gradle init script. Live BLE, reconnect after scooter power cycling, and real controller log samples still require hardware testing. Do not write controller settings as part of a smoke test.
 
 ## Next checks
-Test with the preferred scooter using read-only telemetry, including a power cycle during a short log. Confirm GPS and ESC timestamps in the exported ZIP. The existing release workflow produces a test APK with a runner debug signature. A stable release key is needed for reliable in-place updates across CI runs.
+Test with the preferred scooter using read-only telemetry, including a power cycle during a short log. Confirm GPS and ESC timestamps in the exported ZIP. The 2.0.0 APK was built from d0cea27, but the old release action tagged the default branch. From 2.0.1 the workflow sets target_commitish to the triggering commit. The existing release workflow produces a test APK with a runner debug signature. A stable release key is needed for reliable in-place updates across CI runs.
 
 ## Design and source references
 - [VESC RT layout](https://github.com/vedderb/vesc_tool/blob/release_7_00/mobile/RtDataSetup.qml) and [CustomGauge](https://github.com/vedderb/vesc_tool/blob/release_7_00/mobile/CustomGauge.qml) for UI geometry only. Logo, launcher art and typeface come from this repository's release_3_01 tree.

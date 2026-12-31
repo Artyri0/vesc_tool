@@ -31,6 +31,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.abs
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -80,6 +82,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
             OpenMiTheme(prefs.themeMode, prefs.dynamicColor, prefs.accentPreset) {
+                // uiMode changes do not recreate this activity. Follow the actual app surface
+                // even when the user overrides the system theme in Appearance.
+                val lightSurface = MaterialTheme.colorScheme.surface.luminance() > .5f
+                LaunchedEffect(lightSurface) {
+                    val bars = WindowCompat.getInsetsController(window, window.decorView)
+                    bars.isAppearanceLightStatusBars = lightSurface
+                    bars.isAppearanceLightNavigationBars = lightSurface
+                }
                 MainScreen(vm)
             }
         }

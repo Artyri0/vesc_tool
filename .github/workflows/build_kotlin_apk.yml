@@ -35,26 +35,28 @@ jobs:
         run: |
           gradle testDebugUnitTest assembleRelease --no-daemon --stacktrace
           mkdir -p release_apk
-          cp app/build/outputs/apk/release/app-release.apk release_apk/VESC_Tool_MI_2.0.0.apk
-          ls -lh release_apk/VESC_Tool_MI_2.0.0.apk
+          cp app/build/outputs/apk/release/app-release.apk release_apk/VESC_Tool_MI_2.0.1.apk
+          ls -lh release_apk/VESC_Tool_MI_2.0.1.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: openmi_ride_kotlin_apk
-          path: release_apk/VESC_Tool_MI_2.0.0.apk
+          path: release_apk/VESC_Tool_MI_2.0.1.apk
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0-openmi-kotlin
-          name: "VESC Tool MI 2.0.0 (Kotlin + Compose M3E + MapLibre 3D)"
+          target_commitish: ${{ github.sha }}
+          tag_name: v2.0.1-openmi-kotlin
+          name: "VESC Tool MI 2.0.1 (Kotlin + Compose M3E + MapLibre 3D)"
           body: |
+            - Status and navigation icons follow the app theme when switching between light and dark.
             - Start screen with Bluetooth scanning and optional reconnect to a preferred scooter.
             - Round RT Data gauges, landscape navigation, compact configuration and 10-cell BMS display.
             - Add the ride recording tile from Ride logs. Recording saves GPS and available controller data separately.
             - Android 8+ arm64. This test build uses the CI debug signature. Back up rides before changing installations.
             - Live controller operation has not been verified on hardware for this build.
-          files: release_apk/VESC_Tool_MI_2.0.0.apk
+          files: release_apk/VESC_Tool_MI_2.0.1.apk
           draft: false
           prerelease: false
