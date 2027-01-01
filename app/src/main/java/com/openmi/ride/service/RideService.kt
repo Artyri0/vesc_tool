@@ -114,10 +114,9 @@ class RideService : Service() {
                             stopLink(this@RideService)
                             break
                         }
-                        session.ble.connect(preferred, prefs.preferredName.ifBlank { preferred }, auto = true)
+                        // Direct LE connect works reliably on unbonded nRF51822 random addresses (unlike autoConnect=true)
+                        session.ble.connect(preferred, prefs.preferredName.ifBlank { preferred }, auto = false)
                     }
-                    // The platform holds the pending autoConnect GATT between advertisements.
-                    // This only re-arms it after Bluetooth was turned off or the GATT was closed.
                     session.ble.connectionState.first { it == BleConnectionState.DISCONNECTED }
                     delay(4000)
                 }
@@ -126,7 +125,10 @@ class RideService : Service() {
             reconnect?.cancel()
             reconnect = null
             preferred = ""
-            if (session.ble.connectionState.value == BleConnectionState.WAITING) session.ble.disconnect()
+            if (session.ble.connectionState.value == BleConnectionState.WAITING ||
+                session.ble.connectionState.value == BleConnectionState.CONNECTING) {
+                session.ble.disconnect()
+            }
         }
         if (record && !priorRecording) tracker.startRecording()
         if (!record && priorRecording) {

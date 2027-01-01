@@ -86,8 +86,7 @@ internal fun StartScreen(
     var showAppearance by remember { mutableStateOf(false) }
     if (showAppearance) AppearanceDialog(vm) { showAppearance = false }
     var logs by rememberSaveable { mutableStateOf(false) }
-    var hideDevices by rememberSaveable { mutableStateOf(false) }
-    var searched by rememberSaveable { mutableStateOf(false) }
+    var showScanResults by rememberSaveable { mutableStateOf(false) }
     if (logs) RideOptions(vm, { logs = false }, onMap)
     fun withBluetooth(action: () -> Unit) {
         val required = if (Build.VERSION.SDK_INT >= 31) {
@@ -102,12 +101,10 @@ internal fun StartScreen(
         bluetoothOn = ble.bluetoothEnabled()
         if (bluetoothOn) showPermission = false
     }
-    LaunchedEffect(bluetoothOn, state, hideDevices, prefs.autoConnect) {
-        if (bluetoothOn && state == BleConnectionState.DISCONNECTED && !searched && !hideDevices && !prefs.autoConnect) {
-            withBluetooth {
-                searched = true
-                ble.startScan()
-            }
+    // Auto-connect immediately on launch when user enabled Auto-connect for their preferred scooter
+    LaunchedEffect(bluetoothOn, prefs.autoConnect, prefs.preferredMac, automatic) {
+        if (bluetoothOn && prefs.autoConnect && prefs.preferredMac.isNotBlank() && !automatic) {
+            withBluetooth { vm.setAutoConnect(true) }
         }
     }
     DisposableEffect(ble, context) {
@@ -115,7 +112,6 @@ internal fun StartScreen(
             override fun onReceive(context: Context, intent: Intent) {
                 bluetoothOn = ble.bluetoothEnabled()
                 if (!bluetoothOn) {
-                    searched = false
                     ble.stopScan()
                 }
             }
@@ -185,7 +181,7 @@ internal fun StartScreen(
                                 }
                             }) { Text(stringResource(R.string.enable_bluetooth)) }
                         } else if (state == BleConnectionState.DISCONNECTED) {
-                            Button(onClick = { withBluetooth { searched = true; hideDevices = false; ble.startScan() } },
+                            Button(onClick = { withBluetooth { showScanResults = true; ble.startScan() } },
                                 modifier = Modifier.heightIn(min = 48.dp)) {
                                 Icon(Icons.AutoMirrored.Rounded.BluetoothSearching, null, Modifier.size(20.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -214,22 +210,10 @@ internal fun StartScreen(
                     }) { Text(stringResource(R.string.app_settings)) }
                 }
             }
-            if (!connected && state != BleConnectionState.CONNECTING) {
-                item("nearby", "heading") {
-                    Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.nearby), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                        TextButton(onClick = {
-                            hideDevices = !hideDevices
-                            if (hideDevices && scanning) ble.stopScan()
-                            else if (!hideDevices && bluetoothOn && !automatic) withBluetooth { searched = true; ble.startScan() }
-                        }) { Text(stringResource(if (hideDevices) R.string.show_devices else R.string.hide_devices)) }
-                    }
-                }
-            }
-            if (preferred.isNotBlank() && (!hideDevices || connected)) {
+            if (preferred.isNotBlank()) {
                 item("preferred", "device") {
                     DeviceRow(prefs.preferredName, preferred, true,
-                        onConnect = { withBluetooth { ble.connect(preferred, prefs.preferredName) } },
+                        onConnect = { withBluetooth { showScanResults = false; ble.connect(preferred, prefs.preferredName) } },
                         onStar = { vm.setPreferredDevice("", "") },
                         onRename = { alias = prefs.preferredName }, showConnect = bluetoothOn && !connected && !waiting)
                     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
@@ -239,95 +223,58 @@ internal fun StartScreen(
                             Text(stringResource(R.string.auto_description), style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant)
                         }
-                        Switch(checked = automatic, onCheckedChange = { enabled ->
+                        Switch(checked = prefs.autoConnect || automatic, onCheckedChange = { enabled ->
                             if (!enabled) vm.setAutoConnect(false)
                             else withBluetooth { vm.setAutoConnect(true) }
                         }, modifier = Modifier.semantics { contentDescription = context.getString(R.string.auto_connect) })
                     }
                 }
             }
-            if (bluetoothOn && !hideDevices && !automatic && (scanning || state == BleConnectionState.DISCONNECTED)) {
-                if (preferred.isBlank()) {
-                    item("autoHint") {
-                        Text(stringResource(R.string.auto_hint), style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 6.dp))
+            if (bluetoothOn && showScanResults && !connected && state != BleConnectionState.CONNECTING) {
+                item("nearby", "heading") {
+                    Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.nearby), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        TextButton(onClick = {
+                            showScanResults = false
+                            if (scanning) ble.stopScan()
+                        }) { Text(stringResource(R.string.hide_devices)) }
                     }
                 }
-                if (searched && preferred.isBlank() && nearby.isEmpty()) {
+                if (!scanning && nearby.isEmpty()) {
                     item("empty", "empty") {
-                        Text(if (scanning) "" else stringResource(R.string.no_devices), style = MaterialTheme.typography.bodyMedium,
+                        Text(stringResource(R.string.no_devices), style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
                     }
                 }
                 items(nearby, key = { it.address }, contentType = { "device" }) { d ->
                     DeviceRow(d.name, d.address, false,
-                        onConnect = { withBluetooth { ble.connect(d.address, d.name) } },
+                        onConnect = { withBluetooth { showScanResults = false; ble.connect(d.address, d.name) } },
                         onStar = { vm.setPreferredDevice(d.address, d.name) }, rssi = d.rssi)
                 }
             }
-        }
-        val shortcuts: LazyListScope.() -> Unit = {
-            item("tools", "heading") {
-                Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.tools), Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant)
-                    TextButton(onClick = { logs = true }) {
+            item("header_actions", "actions") {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalButton(onClick = { logs = true }, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.Route, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.ride_options))
                     }
-                    IconButton(onClick = { showAppearance = true }) {
-                        Icon(Icons.Rounded.Settings, stringResource(R.string.appearance), tint = cs.onSurfaceVariant)
-                    }
-                }
-            }
-            item("config", "shortcuts") {
-                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Tool(R.string.motor_cfg, Icons.Rounded.ElectricBolt) { onConfig(ConfigSection.MOTOR) }
-                    Tool(R.string.app_cfg, Icons.Rounded.Tune) { onConfig(ConfigSection.APP) }
-                    Tool(R.string.openmi, Icons.Rounded.ElectricScooter) { onConfig(ConfigSection.OPENMI) }
-                }
-            }
-            item("monitor", "shortcuts") {
-                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Tool(R.string.rt_data, Icons.Rounded.Speed, active = connected) { onRt() }
-                    Tool(R.string.profiles, Icons.Rounded.AccountCircle) { onConfig(ConfigSection.PROFILES) }
-                    Tool(R.string.firmware, Icons.Rounded.SystemUpdate) { onConfig(ConfigSection.SYSTEM) }
-                }
-            }
-            item("actions", "shortcuts") {
-                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Tool(R.string.backup, Icons.Rounded.Save, enabled = connected) { vm.backupConfigsToLocal() }
-                    Tool(if (recording) R.string.stop_log else R.string.start_log,
-                        if (recording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
-                        active = recording) { vm.record() }
-                    Tool(R.string.sync, Icons.Rounded.Sync, enabled = connected) {
-                        ble.syncAllConfigs()
-                        vm.showToast(context.getString(R.string.syncing))
+                    FilledTonalIconButton(onClick = { showAppearance = true }) {
+                        Icon(Icons.Rounded.Settings, stringResource(R.string.appearance))
                     }
                 }
             }
         }
-        if (wide) {
-            Row(Modifier.widthIn(max = 1120.dp).fillMaxSize().padding(horizontal = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                listOf(connection, shortcuts).forEach { items ->
-                    LazyColumn(
-                        Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp), content = items
-                    )
-                }
-            }
-        } else {
-            LazyColumn(
-                Modifier.widthIn(max = 640.dp).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                connection()
-                shortcuts()
-            }
-        }
+        LazyColumn(
+            Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = connection
+        )
     }
 }
 
