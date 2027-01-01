@@ -67,6 +67,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { tracker.loadCsvText(folder.resolve(RideLog.ROUTE).readText()) }.getOrDefault(false)
     }
 
+    suspend fun loadPreviewRoute(preview: com.openmi.ride.location.RidePreview) = withContext(Dispatchers.IO) {
+        val file = preview.gpsFile ?: preview.sourceFolder?.resolve(RideLog.ROUTE) ?: return@withContext false
+        runCatching { tracker.loadCsvText(file.readText()) }.getOrDefault(false)
+    }
+
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { prefsRepo.setThemeMode(mode) }
     fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { prefsRepo.setDynamicColor(enabled) }
     fun setAccentPreset(preset: AccentPreset) = viewModelScope.launch { prefsRepo.setAccentPreset(preset) }

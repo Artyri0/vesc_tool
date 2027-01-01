@@ -12,9 +12,13 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -22,8 +26,17 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
@@ -32,10 +45,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openmi.ride.MainViewModel
 import com.openmi.ride.R
 import com.openmi.ride.location.RideLog
+import com.openmi.ride.location.RidePreview
 import com.openmi.ride.service.RecordTileService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 private fun requestTile(context: Context, result: (Int) -> Unit) {
     if (Build.VERSION.SDK_INT < 33) {
@@ -83,8 +98,8 @@ internal fun RideOptions(vm: MainViewModel, onDismiss: () -> Unit, onMap: () -> 
     val requestNotification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         notifications = it
     }
-    val files by produceState(initialValue = emptyList<java.io.File>(), saved, active) {
-        value = withContext(Dispatchers.IO) { RideLog.sessions(tracker.logRoot) }
+    val rides by produceState(initialValue = emptyList<RidePreview>(), saved, active) {
+        value = withContext(Dispatchers.IO) { RideLog.discoverRides(tracker.logRoot) }
     }
     var exportName by rememberSaveable { mutableStateOf("") }
     val archive = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -132,14 +147,21 @@ internal fun RideOptions(vm: MainViewModel, onDismiss: () -> Unit, onMap: () -> 
             item {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text(stringResource(R.string.saved_rides), style = MaterialTheme.typography.titleMedium)
-                if (files.isEmpty()) Text(stringResource(R.string.no_rides), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Documents/OpenMi/logs/{telemetry, gps}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (rides.isEmpty()) Text(stringResource(R.string.no_rides), style = MaterialTheme.typography.bodyMedium)
             }
-            items(files, key = { it.name }) { folder ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(folder.name.removePrefix("ride_").replace('_', ' '), Modifier.weight(1f))
-                    IconButton(enabled = !active, onClick = {
+            items(rides, key = { it.id }) { ride ->
+                RidePreviewCard(
+                    ride = ride,
+                    enabled = !active,
+                    onOpenMap = {
                         scope.launch {
-                            if (vm.loadRoute(folder)) {
+                            if (vm.loadPreviewRoute(ride)) {
                                 onDismiss()
                                 onMap()
                             } else {
@@ -147,11 +169,104 @@ internal fun RideOptions(vm: MainViewModel, onDismiss: () -> Unit, onMap: () -> 
                                 vm.showToast(context.getString(R.string.no_route))
                             }
                         }
-                    }) { Icon(Icons.Rounded.Map, stringResource(R.string.open_route)) }
-                    IconButton(enabled = !active, onClick = {
-                        exportName = folder.name
-                        archive.launch("${folder.name}.zip")
-                    }) { Icon(Icons.Rounded.Download, stringResource(R.string.save_archive)) }
+                    },
+                    onExport = {
+                        exportName = ride.id
+                        archive.launch("${ride.id}.zip")
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RidePreviewCard(
+    ride: RidePreview,
+    enabled: Boolean,
+    onOpenMap: () -> Unit,
+    onExport: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = cs.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(enabled = enabled, onClick = onOpenMap)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Mini route map snapshot thumbnail drawn from the ride's GPS track
+            Box(
+                modifier = Modifier
+                    .size(68.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(cs.surfaceContainerHighest),
+                contentAlignment = Alignment.Center
+            ) {
+                if (ride.normalizedPoints.size >= 2) {
+                    val gridCol = cs.outlineVariant.copy(alpha = 0.35f)
+                    val pathCol = cs.primary
+                    Canvas(modifier = Modifier.fillMaxSize().padding(7.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        for (i in 1..2) {
+                            drawLine(gridCol, Offset(w * i / 3f, 0f), Offset(w * i / 3f, h), strokeWidth = 1f)
+                            drawLine(gridCol, Offset(0f, h * i / 3f), Offset(w, h * i / 3f), strokeWidth = 1f)
+                        }
+                        val path = Path()
+                        ride.normalizedPoints.forEachIndexed { idx, (nx, ny) ->
+                            val px = nx * w
+                            val py = ny * h
+                            if (idx == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                        }
+                        drawPath(
+                            path = path,
+                            color = pathCol,
+                            style = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                        val first = ride.normalizedPoints.first()
+                        val last = ride.normalizedPoints.last()
+                        drawCircle(Color(0xFF22C55E), radius = 4f, center = Offset(first.first * w, first.second * h))
+                        drawCircle(Color(0xFFEF4444), radius = 4f, center = Offset(last.first * w, last.second * h))
+                    }
+                } else {
+                    Icon(Icons.Rounded.Map, contentDescription = null, tint = cs.onSurfaceVariant)
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = if (ride.displayTime.isNotBlank()) "${ride.displayDate} · ${ride.displayTime}" else ride.displayDate,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurface
+                )
+                Text(
+                    text = if (ride.pointCount > 1) {
+                        String.format(Locale.US, "%.2f km · %d GPS pts", ride.distanceKm, ride.pointCount)
+                    } else {
+                        "Telemetry only"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace,
+                    color = cs.primary
+                )
+            }
+
+            if (ride.sourceFolder != null) {
+                IconButton(enabled = enabled, onClick = onExport) {
+                    Icon(Icons.Rounded.Download, stringResource(R.string.save_archive), tint = cs.onSurfaceVariant)
                 }
             }
         }

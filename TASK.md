@@ -40,6 +40,13 @@
 
 ## Починка выгрузки текущих конфигов (MCCONF / APPCONF / OpenMi) на эталонном UI (`172db58`, 2026-12-31)
 - [x] Проверить ветку `kotlin-openmi-ride` (`172db58`) и найти причину отсутствия выгрузки конфигов: 180 мс polling в `VescBleClient.kt` не ставится на паузу при чтении 485B `MCCONF` / 477B `APPCONF` и не ждёт `onDescriptorWrite`, из-за чего nRF51822 теряет пакеты и конфиги остаются в `Preview`
-- [ ] Сделать в `VescBleClient.kt` ожидание `onDescriptorWrite`, паузу polling на время чтения конфигов, строго последовательный `syncAllConfigs()` с ожиданием ответа (`CompletableDeferred`) и авто-ретраем, и `reply.find(text)` в `OpenMiModes.kt`
-- [ ] Подключить `ble.syncAllConfigs()` в `StartScreen.kt` (кнопка `Sync Cfg`) и авто-дочитывание при открытии `Motor Cfg` / `App Cfg` / `OpenMi` в `ConfigScreen.kt`
-- [ ] Прогнать юнит-тесты + сборку APK в GitHub Actions, установить на Pixel 7 по ADB и проверить отсутствие крашей
+- [x] Сделать в `VescBleClient.kt` ожидание `onDescriptorWrite`, паузу polling на время чтения конфигов, строго последовательный `syncAllConfigs()` с ожиданием ответа (`CompletableDeferred`) и авто-ретраем, и `reply.find(text)` в `OpenMiModes.kt`
+- [x] Подключить `ble.syncAllConfigs()` в `StartScreen.kt` (кнопка `Sync Cfg`) и авто-дочитывание при открытии `Motor Cfg` / `App Cfg` / `OpenMi` в `ConfigScreen.kt`
+- [x] Прогнать юнит-тесты + сборку APK в GitHub Actions (`52948323607` + `52948323502` green), установить на Pixel 7 по ADB и проверить отсутствие крашей
+
+
+## Логи в `Documents/OpenMi/logs/{telemetry,gps}` + визуальные карточки маршрутов с мини-картой (2027-01-01)
+- [x] Выгружены и разобраны новые логи за 01.01.2027 (`ride_2027-01-01_17-27-07_779`, 3.76 км, 36.5 → 33.4 В, 22.6 Вт·ч/км)
+- [x] В `RideLog.kt` и `RideTracker.kt` добавлена публикация готовых логов в `Documents/OpenMi/logs/telemetry/` и `Documents/OpenMi/logs/gps/` через `MediaStore` (без запроса разрешений на Android 10+) + автоподхват `discoverRides()`
+- [x] В `RideOptions.kt` заменены текстовые строки на карточки поездок с мини-картой трека (`Canvas` превью + старт/финиш), датой/временем, дистанцией и мгновенным открытием на `Map 3D` по тапу
+- [ ] Собрать APK в GitHub Actions (`build_kotlin_apk.yml`) и установить на Pixel 7 по ADB

@@ -182,7 +182,12 @@ class RideTracker(private val context: Context) {
         stopGps()
         return previous.finish().apply {
             invokeOnCompletion {
-                if (!_recordingError.value && !_recording.value) _lastSaved.value = previous.folder
+                if (!_recordingError.value && !_recording.value) {
+                    scope.launch(Dispatchers.IO) {
+                        RideLog.publishToDocuments(context, previous.folder)
+                        _lastSaved.value = previous.folder
+                    }
+                }
             }
         }
     }
