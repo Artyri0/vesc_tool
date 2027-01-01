@@ -24,11 +24,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -41,6 +43,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openmi.ride.MainViewModel
+import com.openmi.ride.R
 import com.openmi.ride.location.HeatMetric
 import com.openmi.ride.location.RidePoint
 import org.maplibre.android.camera.CameraPosition
@@ -100,6 +103,7 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
     var waiting by remember { mutableStateOf(true) }
 
     val scope = rememberCoroutineScope()
+    var showJournal by rememberSaveable { mutableStateOf(false) }
     val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             val loaded = withContext(Dispatchers.IO) {
@@ -111,6 +115,17 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
             }
             if (loaded) followGps = false else vm.showToast("Could not load a GPS route")
         }
+    }
+    if (showJournal) {
+        RideOptions(
+            vm = vm,
+            onDismiss = { showJournal = false },
+            onMap = { followGps = false },
+            onOpenCsv = {
+                showJournal = false
+                csvPicker.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
+            }
+        )
     }
 
     LifecycleStartEffect(vm.tracker) {
@@ -541,14 +556,14 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
 
                     FilledTonalButton(
                         enabled = !recording,
-                        onClick = { csvPicker.launch(arrayOf("text/*", "application/octet-stream", "*/*")) },
+                        onClick = { showJournal = true },
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 6.dp),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        if (!tiny) Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        if (!tiny) Icon(Icons.Rounded.Route, contentDescription = null, modifier = Modifier.size(18.dp))
                         if (!tiny) Spacer(Modifier.width(6.dp))
-                        Text("Open CSV")
+                        Text(stringResource(R.string.ride_options))
                     }
                 }
             }

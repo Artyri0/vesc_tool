@@ -85,9 +85,7 @@ internal fun StartScreen(
     var showPermission by remember { mutableStateOf(false) }
     var showAppearance by remember { mutableStateOf(false) }
     if (showAppearance) AppearanceDialog(vm) { showAppearance = false }
-    var logs by rememberSaveable { mutableStateOf(false) }
     var showScanResults by rememberSaveable { mutableStateOf(false) }
-    if (logs) RideOptions(vm, { logs = false }, onMap)
     fun withBluetooth(action: () -> Unit) {
         val required = if (Build.VERSION.SDK_INT >= 31) {
             listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
@@ -147,12 +145,24 @@ internal fun StartScreen(
         val narrow = (if (wide) maxWidth / 2 else maxWidth) < 360.dp || LocalDensity.current.fontScale > 1.2f
         val connection: LazyListScope.() -> Unit = {
             item("brand", "brand") {
-                Image(
-                    painterResource(R.drawable.neutral_vesc_tool), stringResource(R.string.app_name),
-                    modifier = Modifier.fillMaxWidth().heightIn(max = if (wide) 100.dp else 144.dp)
-                        .background(Color(0xff1e2126), RoundedCornerShape(24.dp))
-                        .padding(vertical = 12.dp)
-                )
+                Box(Modifier.fillMaxWidth()) {
+                    Image(
+                        painterResource(R.drawable.neutral_vesc_tool), stringResource(R.string.app_name),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = if (wide) 100.dp else 144.dp)
+                            .background(Color(0xff1e2126), RoundedCornerShape(24.dp))
+                            .padding(vertical = 12.dp)
+                    )
+                    IconButton(
+                        onClick = { showAppearance = true },
+                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = stringResource(R.string.appearance),
+                            tint = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
             }
             item("connection", "status") {
                 Surface(color = cs.surfaceContainer, shape = RoundedCornerShape(20.dp)) {
@@ -250,22 +260,6 @@ internal fun StartScreen(
                     DeviceRow(d.name, d.address, false,
                         onConnect = { withBluetooth { showScanResults = false; ble.connect(d.address, d.name) } },
                         onStar = { vm.setPreferredDevice(d.address, d.name) }, rssi = d.rssi)
-                }
-            }
-            item("header_actions", "actions") {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilledTonalButton(onClick = { logs = true }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Route, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.ride_options))
-                    }
-                    FilledTonalIconButton(onClick = { showAppearance = true }) {
-                        Icon(Icons.Rounded.Settings, stringResource(R.string.appearance))
-                    }
                 }
             }
         }

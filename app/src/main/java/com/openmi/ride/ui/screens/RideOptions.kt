@@ -81,7 +81,12 @@ private fun requestBatteryAccess(context: Context) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RideOptions(vm: MainViewModel, onDismiss: () -> Unit, onMap: () -> Unit) {
+internal fun RideOptions(
+    vm: MainViewModel,
+    onDismiss: () -> Unit,
+    onMap: () -> Unit,
+    onOpenCsv: (() -> Unit)? = null
+) {
     val context = LocalContext.current
     val manager = context.getSystemService(PowerManager::class.java)
     val scope = rememberCoroutineScope()
@@ -110,16 +115,66 @@ internal fun RideOptions(vm: MainViewModel, onDismiss: () -> Unit, onMap: () -> 
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                Text(stringResource(R.string.ride_options), style = MaterialTheme.typography.headlineSmall)
-                Text(stringResource(R.string.ride_options_help), style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(vertical = 8.dp))
-                Button({ vm.record() }, Modifier.fillMaxWidth()) {
-                    Icon(if (active) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(if (active) R.string.stop_log else R.string.tile_start))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.ride_options), style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "Documents/OpenMi/logs/{telemetry, gps}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (onOpenCsv != null) {
+                        FilledTonalButton(
+                            enabled = !active,
+                            onClick = onOpenCsv,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("CSV")
+                        }
+                    }
+                }
+                if (rides.isEmpty()) {
+                    Text(
+                        stringResource(R.string.no_rides),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
                 }
             }
+            items(rides, key = { it.id }) { ride ->
+                RidePreviewCard(
+                    ride = ride,
+                    enabled = !active,
+                    onOpenMap = {
+                        scope.launch {
+                            if (vm.loadPreviewRoute(ride)) {
+                                onDismiss()
+                                onMap()
+                            } else {
+                                onDismiss()
+                                vm.showToast(context.getString(R.string.no_route))
+                            }
+                        }
+                    },
+                    onExport = {
+                        exportName = ride.id
+                        archive.launch("${ride.id}.zip")
+                    }
+                )
+            }
             item {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text(stringResource(R.string.ride_options_help), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 6.dp))
                 FilledTonalButton(onClick = { requestTile(context) { tileStatus = it } }, Modifier.fillMaxWidth()) {
                     Icon(Icons.Rounded.AddBox, null)
                     Spacer(Modifier.width(8.dp))
@@ -143,38 +198,6 @@ internal fun RideOptions(vm: MainViewModel, onDismiss: () -> Unit, onMap: () -> 
                     }
                     Text(stringResource(R.string.battery_description), style = MaterialTheme.typography.bodySmall)
                 }
-            }
-            item {
-                HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                Text(stringResource(R.string.saved_rides), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Documents/OpenMi/logs/{telemetry, gps}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (rides.isEmpty()) Text(stringResource(R.string.no_rides), style = MaterialTheme.typography.bodyMedium)
-            }
-            items(rides, key = { it.id }) { ride ->
-                RidePreviewCard(
-                    ride = ride,
-                    enabled = !active,
-                    onOpenMap = {
-                        scope.launch {
-                            if (vm.loadPreviewRoute(ride)) {
-                                onDismiss()
-                                onMap()
-                            } else {
-                                onDismiss()
-                                vm.showToast(context.getString(R.string.no_route))
-                            }
-                        }
-                    },
-                    onExport = {
-                        exportName = ride.id
-                        archive.launch("${ride.id}.zip")
-                    }
-                )
             }
         }
     }
