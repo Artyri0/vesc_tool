@@ -3,6 +3,9 @@ package com.openmi.ride.location
 import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 import com.google.android.gms.location.*
@@ -68,6 +71,7 @@ class RideTracker(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val fused = LocationServices.getFusedLocationProviderClient(context)
+    private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
     private val _gps = MutableStateFlow(LiveGpsState())
     val gps: StateFlow<LiveGpsState> = _gps.asStateFlow()
@@ -105,6 +109,16 @@ class RideTracker(private val context: Context) {
         }
     }
 
+    private val nativeListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            if (trackingActive) onLocation(location)
+        }
+        @Deprecated("Deprecated in Android API")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {}
+    }
+
     fun updateTelemetry(v: VescValues) {
         lastTelemetry = v
         hasTelemetry = v.timestampMs > 0L
@@ -124,14 +138,76 @@ class RideTracker(private val context: Context) {
     @SuppressLint("MissingPermission")
     private fun startGps() {
         if (trackingActive) return
+        var startedAny = false
         try {
-            fused.requestLocationUpdates(request, callback, Looper.getMainLooper())
-                .addOnFailureListener { gpsFailed() }
-            trackingActive = true
-            startSpeedWatchdog()
+            // Seed with last known location immediately so offline startup centers on real position
+            seedLastKnownLocation()
+
+            // Direct native GNSS listener (works offline without Google Play Services)
+            locationManager?.let { lm ->
+                if (runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+                    runCatching {
+                        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, nativeListener, Looper.getMainLooper())
+                        startedAny = true
+                    }
+                }
+                if (runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
+                    runCatching {
+                        lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 0f, nativeListener, Looper.getMainLooper())
+                        startedAny = true
+                    }
+                }
+            }
+
+            // Also request FusedLocationProvider when available
+            runCatching {
+                fused.requestLocationUpdates(request, callback, Looper.getMainLooper())
+                    .addOnFailureListener { if (!startedAny) gpsFailed() }
+                startedAny = true
+            }
+
+            if (startedAny) {
+                trackingActive = true
+                startSpeedWatchdog()
+            } else {
+                gpsFailed()
+            }
         } catch (_: SecurityException) {
             gpsFailed()
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun seedLastKnownLocation() {
+        if (_gps.value.hasFix) return
+        val best = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER
+        ).mapNotNull { provider ->
+            runCatching { locationManager?.getLastKnownLocation(provider) }.getOrNull()
+        }.maxByOrNull { it.time }
+
+        if (best != null) {
+            applySeedLocation(best)
+        } else {
+            runCatching {
+                fused.lastLocation.addOnSuccessListener { loc ->
+                    if (loc != null && !_gps.value.hasFix) applySeedLocation(loc)
+                }
+            }
+        }
+    }
+
+    private fun applySeedLocation(loc: Location) {
+        val acc = if (loc.hasAccuracy()) loc.accuracy else 100f
+        _gps.value = _gps.value.copy(
+            hasFix = true,
+            lat = loc.latitude,
+            lon = loc.longitude,
+            accuracyM = acc,
+            lastFixMs = SystemClock.elapsedRealtime()
+        )
     }
 
     private fun gpsFailed() {
@@ -142,9 +218,8 @@ class RideTracker(private val context: Context) {
 
     private fun stopGps() {
         if (!trackingActive || _recording.value || screens > 0) return
-        try {
-            fused.removeLocationUpdates(callback)
-        } catch (_: Exception) {}
+        runCatching { fused.removeLocationUpdates(callback) }
+        runCatching { locationManager?.removeUpdates(nativeListener) }
         trackingActive = false
         watchdogJob?.cancel()
         _gps.value = _gps.value.copy(hasFix = false, speedAvailable = false, gpsSpeedKmh = 0f)
@@ -215,7 +290,7 @@ class RideTracker(private val context: Context) {
 
         val brg = if (loc.hasBearing() && spdKmh > 2.5f) loc.bearing else prevG.bearingDeg
         _gps.value = LiveGpsState(
-            hasFix = acc <= MAX_ACCURACY_M,
+            hasFix = acc <= 150f,
             speedAvailable = validSpeed,
             lat = loc.latitude,
             lon = loc.longitude,
