@@ -1,16 +1,23 @@
 package com.openmi.ride.ui.screens
 
+import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.graphics.RectF
 import android.net.Uri
 import android.util.Log
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.IOException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -89,6 +96,7 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
     val tilt3D by vm.tilt3D.collectAsStateWithLifecycle()
 
     var followGps by remember { mutableStateOf(points.isEmpty() || recording) }
+    var hudVisible by rememberSaveable { mutableStateOf(true) }
     var mapLibre by remember { mutableStateOf<MapLibreMap?>(null) }
     // The effect must own the exact instance used as its key. Publishing the view
     // through mutable state in AndroidView.factory can dispose it on the next frame.
@@ -181,6 +189,10 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
                 override fun onMove(detector: org.maplibre.android.gestures.MoveGestureDetector) {}
                 override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) {}
             })
+            map.addOnMapClickListener {
+                hudVisible = !hudVisible
+                true
+            }
             mapLibre = map
         }
         onDispose {
@@ -212,15 +224,20 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
         loadError = null
         waiting = true
         val builder = try {
-            if (darkMap) {
+            val offlineJson = withContext(Dispatchers.IO) {
+                buildOfflineStyleJson(context, darkMap)
+            }
+            if (offlineJson != null) {
+                Style.Builder().fromJson(offlineJson)
+            } else if (darkMap) {
                 val json = withContext(Dispatchers.IO) {
                     context.assets.open("styles/dark_3d.json").bufferedReader().use { it.readText() }
                 }
                 Style.Builder().fromJson(json)
             } else Style.Builder().fromUri(LIBERTY)
         } catch (e: IOException) {
-            Log.e(MAP_TAG, "Cannot read dark_3d.json", e)
-            loadError = "Dark map unavailable"
+            Log.e(MAP_TAG, "Cannot read map style", e)
+            loadError = "Map style unavailable"
             return@LaunchedEffect
         }
         var failedToLoad = false
@@ -338,11 +355,17 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
         }
 
         // Top overlay: metric chips + live satellite GPS speed card
-        Column(
+        AnimatedVisibility(
+            visible = hudVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp + controls, top = 10.dp),
+                .padding(start = 12.dp, end = 12.dp + controls, top = 10.dp)
+        ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
@@ -435,6 +458,7 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
                 }
             }
         }
+        }
 
         if (loadError != null) {
             Surface(
@@ -456,11 +480,16 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
         }
 
         // Right floating map controls
-        Column(
+        AnimatedVisibility(
+            visible = hudVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 12.dp, bottom = clearance)
-                .verticalScroll(rememberScrollState()),
+        ) {
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             MapIconBtn(
@@ -504,15 +533,22 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
                 )
             }
         }
+        }
 
         // Bottom telemetry & record dock (sits cleanly above floating toolbar)
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = cs.surfaceContainer.copy(alpha = 0.94f),
+        AnimatedVisibility(
+            visible = hudVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(start = 12.dp, end = 12.dp + controls, bottom = clearance)
+        ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = cs.surfaceContainer.copy(alpha = 0.94f),
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = if (short) 6.dp else 14.dp),
@@ -568,7 +604,66 @@ fun Map3DScreen(vm: MainViewModel, clearance: Dp) {
                 }
             }
         }
+        }
     }
+}
+
+private fun findOfflineMapsDir(context: Context): Pair<File, File>? {
+    val candidates = listOfNotNull(
+        context.getExternalFilesDir("maps"),
+        File(context.filesDir, "maps")
+    )
+    for (dir in candidates) {
+        if (!dir.isDirectory) continue
+        val preferred = File(dir, "ukraine.mbtiles")
+        if (preferred.isFile && preferred.length() > 1024L) return dir to preferred
+        val any = dir.listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".mbtiles", ignoreCase = true) && it.length() > 1024L }
+        if (any != null) return dir to any
+    }
+    return null
+}
+
+private fun buildOfflineStyleJson(context: Context, darkMap: Boolean): String? {
+    val (mapsDir, mbtilesFile) = findOfflineMapsDir(context) ?: return null
+    val assetPath = if (darkMap) "styles/dark_3d.json" else "styles/liberty.json"
+    val raw = context.assets.open(assetPath).bufferedReader().use { it.readText() }
+    val root = JSONObject(raw)
+
+    val sources = root.optJSONObject("sources")
+    if (sources != null) {
+        sources.remove("ne2_shaded")
+        val omt = sources.optJSONObject("openmaptiles")
+        if (omt != null) {
+            omt.put("url", "mbtiles://${mbtilesFile.absolutePath}")
+            omt.remove("tiles")
+        }
+    }
+
+    val layers = root.optJSONArray("layers")
+    if (layers != null) {
+        val filtered = JSONArray()
+        for (i in 0 until layers.length()) {
+            val layer = layers.optJSONObject(i) ?: continue
+            if (layer.optString("source") == "ne2_shaded") continue
+            filtered.put(layer)
+        }
+        root.put("layers", filtered)
+    }
+
+    val spriteBase = File(mapsDir, "sprites/ofm")
+    if (File(mapsDir, "sprites/ofm.json").isFile) {
+        root.put("sprite", "file://${spriteBase.absolutePath}")
+    } else {
+        root.remove("sprite")
+    }
+
+    val fontsDir = File(mapsDir, "fonts")
+    if (fontsDir.isDirectory) {
+        root.put("glyphs", "file://${fontsDir.absolutePath}/{fontstack}/{range}.pbf")
+    }
+
+    Log.i(MAP_TAG, "Using offline MBTiles map: ${mbtilesFile.absolutePath} (dark=$darkMap)")
+    return root.toString()
 }
 
 @Composable
